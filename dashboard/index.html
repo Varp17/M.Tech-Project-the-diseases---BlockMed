@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Self-Healing Blockchain Federated Oncology Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #f8f9fa;
+      --bg-card: #ffffff;
+      --bg-card-hover: #f1f3f4;
+      --border-subtle: #dadce0;
+      --border-accent: #1a73e8;
+      --accent-cyan: #1a73e8;
+      --accent-purple: #8430ce;
+      --accent-indigo: #1a73e8;
+      --accent-emerald: #1e8e3e;
+      --accent-rose: #d93025;
+      --accent-amber: #f9ab00;
+      --text-main: #202124;
+      --text-muted: #5f6368;
+      --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      padding: 24px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1560px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────────────── */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px 28px;
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-purple));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      box-shadow: 0 0 25px rgba(56, 189, 248, 0.35);
+    }
+
+    .brand-text h1 {
+      font-size: 1.3rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(to right, #ffffff, #cbd5e1);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .brand-text p {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #34d399;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 10px #10b981;
+      animation: pulse 2s infinite;
+    }
+
+    .btn-sm {
+      padding: 7px 14px;
+      border-radius: 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-main);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .btn-sm:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--border-accent);
+      transform: translateY(-1px);
+    }
+
+    /* ── Metric Grid ─────────────────────────────────────────────────────────── */
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+
+    .metric-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 16px 20px;
+      transition: all 0.25s ease;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .metric-card:hover {
+      border-color: var(--border-accent);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+
+    .metric-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 100%;
+      background: var(--card-accent, var(--accent-cyan));
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .metric-value {
+      font-size: 1.85rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      font-family: var(--font-mono);
+    }
+
+    .metric-subtext {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* ── Main Dual-Pane Grid ─────────────────────────────────────────────────── */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+
+    @media (max-width: 1100px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .glass-panel {
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 14px;
+    }
+
+    .panel-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      letter-spacing: -0.01em;
+    }
+
+    /* ── Clinical Copilot Elements ───────────────────────────────────────────── */
+    .sample-selector {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sample-pill {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      padding: 12px 16px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .sample-pill:hover {
+      background: rgba(56, 189, 248, 0.06);
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    .sample-pill.active {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.15);
+    }
+
+    .sample-pill-title {
+      font-weight: 700;
+      font-size: 0.88rem;
+    }
+
+    .sample-pill-desc {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Tumor Feature Sliders */
+    .slider-box {
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.78rem;
+    }
+
+    .slider-row label {
+      color: var(--text-muted);
+      width: 140px;
+      flex-shrink: 0;
+    }
+
+    .slider-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent-cyan);
+      cursor: pointer;
+    }
+
+    .slider-row .slider-val {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--accent-cyan);
+      width: 40px;
+      text-align: right;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 22px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s ease;
+      width: 100%;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #7c3aed);
+      color: #ffffff;
+      box-shadow: 0 4px 18px rgba(2, 132, 199, 0.35);
+    }
+
+    .btn-primary:hover {
+      box-shadow: 0 6px 24px rgba(2, 132, 199, 0.5);
+      transform: translateY(-1px);
+    }
+
+    .btn-danger {
+      background: linear-gradient(135deg, #e11d48, #9f1239);
+      color: #ffffff;
+      box-shadow: 0 4px 18px rgba(225, 29, 72, 0.35);
+    }
+
+    .btn-danger:hover {
+      box-shadow: 0 6px 24px rgba(225, 29, 72, 0.5);
+      transform: translateY(-1px);
+    }
+
+    .btn-success {
+      background: linear-gradient(135deg, #059669, #0d9488);
+      color: #ffffff;
+      box-shadow: 0 4px 18px rgba(5, 150, 105, 0.35);
+    }
+
+    .btn-success:hover {
+      box-shadow: 0 6px 24px rgba(5, 150, 105, 0.5);
+      transform: translateY(-1px);
+    }
+
+    .diagnostic-result {
+      padding: 18px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border-subtle);
+      animation: fadeIn 0.3s ease;
+    }
+
+    .diagnosis-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .badge-malignant {
+      background: rgba(244, 63, 94, 0.18);
+      border: 1px solid var(--accent-rose);
+      color: #fda4af;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.82rem;
+      letter-spacing: 0.05em;
+    }
+
+    .badge-benign {
+      background: rgba(16, 185, 129, 0.18);
+      border: 1px solid var(--accent-emerald);
+      color: #6ee7b7;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.82rem;
+      letter-spacing: 0.05em;
+    }
+
+    .heatmap-preview {
+      display: flex;
+      justify-content: center;
+      margin: 14px 0;
+      position: relative;
+    }
+
+    .heatmap-preview img {
+      width: 200px;
+      height: 200px;
+      border-radius: 14px;
+      border: 1px solid var(--border-accent);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+      transition: transform 0.25s ease;
+    }
+
+    .heatmap-preview img:hover {
+      transform: scale(1.04);
+    }
+
+    .notes-box {
+      background: rgba(255, 255, 255, 0.03);
+      padding: 14px;
+      border-radius: 12px;
+      border-left: 3px solid var(--accent-cyan);
+      font-size: 0.82rem;
+      margin-top: 10px;
+      color: #cbd5e1;
+      line-height: 1.6;
+    }
+
+    /* ── Blockchain Simulator & Hospital Consortium ──────────────────────────── */
+    .hospital-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+    }
+
+    @media (max-width: 600px) {
+      .hospital-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .hospital-chip {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      padding: 12px 10px;
+      border-radius: 12px;
+      text-align: center;
+      font-size: 0.74rem;
+      transition: all 0.2s ease;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .hospital-chip:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    }
+
+    .hospital-chip.honest {
+      border-color: rgba(16, 185, 129, 0.35);
+      background: rgba(16, 185, 129, 0.04);
+    }
+
+    .hospital-chip.byzantine {
+      border-color: rgba(245, 158, 11, 0.5);
+      background: rgba(245, 158, 11, 0.08);
+      color: #fde68a;
+    }
+
+    .hospital-chip.quarantined {
+      border-color: rgba(244, 63, 94, 0.7);
+      background: rgba(244, 63, 94, 0.18);
+      color: #fecdd3;
+      animation: pulse 1.5s infinite;
+    }
+
+    .sim-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    /* Rollback Alert Banner */
+    .rollback-alert {
+      display: none;
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.25), rgba(159, 18, 57, 0.35));
+      border: 1px solid var(--accent-rose);
+      padding: 16px 20px;
+      border-radius: 14px;
+      font-size: 0.85rem;
+      animation: shake 0.5s ease-in-out;
+      box-shadow: 0 0 25px rgba(244, 63, 94, 0.2);
+    }
+
+    /* Event Ledger */
+    .ledger-container {
+      background: #030611;
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 16px;
+      max-height: 250px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ledger-entry {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.02);
+      border-left: 3px solid #334155;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      line-height: 1.4;
+    }
+
+    .ledger-entry.CERTIFIED {
+      border-left-color: var(--accent-emerald);
+      color: #a7f3d0;
+    }
+
+    .ledger-entry.ROLLBACK {
+      border-left-color: var(--accent-rose);
+      color: #fecdd3;
+      background: rgba(244, 63, 94, 0.08);
+      font-weight: 600;
+    }
+
+    .ledger-entry.GENESIS {
+      border-left-color: var(--accent-cyan);
+      color: #bae6fd;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.15); }
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-6px); }
+      40%, 80% { transform: translateX(6px); }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header>
+      <div class="brand-title">
+        <div class="brand-icon">🧬</div>
+        <div class="brand-text">
+          <h1>Self-Healing Blockchain Federated Oncology</h1>
+          <p>Byzantine-Resilient Decentralized Learning & Clinical Decision Support System</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="status-badge">
+          <div class="status-dot"></div>
+          <span>SMART CONTRACT CONSENSUS ACTIVE</span>
+        </div>
+        <button class="btn-sm" id="btn-autopilot" onclick="toggleAutoPilot()">
+          <span>▶️</span>
+          <span>Auto-Pilot FL Loop</span>
+        </button>
+        <button class="btn-sm" onclick="resetSystem()">
+          <span>🔄</span>
+          <span>Reset to Genesis</span>
+        </button>
+        <button class="btn-sm" onclick="exportAudit()">
+          <span>📄</span>
+          <span>Export Audit Dossier</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Top Metric Ribbon (6 Key Performance Indicators) -->
+    <div class="metric-grid">
+      <div class="metric-card" style="--card-accent: var(--accent-cyan);">
+        <div class="metric-label">Diagnostic Accuracy</div>
+        <div class="metric-value" id="val-accuracy" style="color: var(--accent-cyan);">--%</div>
+        <div class="metric-subtext">Verified Multi-Hospital Consensus</div>
+      </div>
+
+      <div class="metric-card" style="--card-accent: var(--accent-purple);">
+        <div class="metric-label">Consensus F1-Score</div>
+        <div class="metric-value" id="val-f1" style="color: var(--accent-purple);">--</div>
+        <div class="metric-subtext">Balanced Macro Harmonic Score</div>
+      </div>
+
+      <div class="metric-card" style="--card-accent: var(--accent-emerald);">
+        <div class="metric-label">Active Consortium Nodes</div>
+        <div class="metric-value" id="val-hospitals" style="color: var(--accent-emerald);">10 / 10</div>
+        <div class="metric-subtext">Decentralized Clinical Centers</div>
+      </div>
+
+      <div class="metric-card" style="--card-accent: var(--accent-amber);">
+        <div class="metric-label">Slashed Adversarial Stake</div>
+        <div class="metric-value" id="val-slashed" style="color: var(--accent-amber);">0.0 ETH</div>
+        <div class="metric-subtext">On-Chain Economic Penalties</div>
+      </div>
+
+      <div class="metric-card" style="--card-accent: var(--accent-indigo);">
+        <div class="metric-label">Certified Checkpoint Height</div>
+        <div class="metric-value" id="val-round" style="color: var(--accent-indigo);">Round #1</div>
+        <div class="metric-subtext">SHA-256 State Certified</div>
+      </div>
+
+      <div class="metric-card" style="--card-accent: var(--accent-rose);">
+        <div class="metric-label">Rollback Defense Rate</div>
+        <div class="metric-value" id="val-defense-rate" style="color: var(--accent-rose);">100%</div>
+        <div class="metric-subtext">Zero-Knowledge Reversion</div>
+      </div>
+    </div>
+
+    <!-- Main Two-Column Dual-Pane Workstation -->
+    <div class="main-grid">
+      <!-- Left Column: Clinical Decision Support & Educational Copilot -->
+      <div class="glass-panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>🔬</span>
+            <span>Clinical Copilot & Diagnostic Decision Support</span>
+          </div>
+          <span style="font-size: 0.78rem; font-family: var(--font-mono); color: var(--accent-cyan);">BreakHis & Camelyon17 AI</span>
+        </div>
+
+        <p style="font-size: 0.82rem; color: var(--text-muted);">
+          Select a verified patient biopsy profile or customize cellular tensors to test real-time oncological inference with Grad-CAM heatmap explainability:
+        </p>
+
+        <!-- Biopsy Sample List -->
+        <div class="sample-selector" id="sample-list">
+          <!-- Populated dynamically via JS -->
+        </div>
+
+        <!-- Custom Tensor Parameter Modifiers -->
+        <div class="slider-box">
+          <div style="font-size: 0.8rem; font-weight: 700; color: #ffffff; display: flex; justify-content: space-between;">
+            <span>Interactive Cellular Morphology Sliders</span>
+            <span style="font-size: 0.72rem; color: var(--accent-cyan); font-family: var(--font-mono);">64-DIM TENSOR</span>
+          </div>
+          <div class="slider-row">
+            <label>Nuclear Pleomorphism:</label>
+            <input type="range" id="sl-pleomorphism" min="-2.0" max="2.0" step="0.1" value="0.0" oninput="updateTensorModifier()">
+            <span class="slider-val" id="val-pleomorphism">0.0</span>
+          </div>
+          <div class="slider-row">
+            <label>Mitotic Activity Rate:</label>
+            <input type="range" id="sl-mitotic" min="-2.0" max="2.0" step="0.1" value="0.0" oninput="updateTensorModifier()">
+            <span class="slider-val" id="val-mitotic">0.0</span>
+          </div>
+          <div class="slider-row">
+            <label>Margin Infiltration:</label>
+            <input type="range" id="sl-margin" min="-2.0" max="2.0" step="0.1" value="0.0" oninput="updateTensorModifier()">
+            <span class="slider-val" id="val-margin">0.0</span>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" id="btn-analyze" onclick="runAnalysis()">
+          <span>⚡</span>
+          <span>Analyze Biopsy Slide (AI Copilot Evaluation)</span>
+        </button>
+
+        <!-- Diagnostic Result Box -->
+        <div class="diagnostic-result" id="diag-box" style="display: none;">
+          <div class="diagnosis-header">
+            <div>
+              <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">CONSENSUS EVALUATION</span>
+              <div style="font-size: 1.1rem; font-weight: 800; color: #ffffff;" id="diag-case-label">Case Assessment</div>
+            </div>
+            <span id="diag-badge" class="badge-benign">BENIGN</span>
+          </div>
+          
+          <div style="font-size: 0.85rem; margin-bottom: 6px;">
+            Malignancy Probability: <strong id="diag-prob" style="color: var(--accent-cyan);">0.0%</strong> 
+            (Confidence: <span id="diag-conf" style="font-family: var(--font-mono);">0.0%</span>)
+          </div>
+          <div style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px;">
+            Clinical Risk Stratification: <strong id="diag-risk" style="color: #ffffff;">--</strong>
+          </div>
+
+          <div class="heatmap-preview">
+            <img id="diag-heatmap" src="" alt="Grad-CAM Saliency Map" title="Grad-CAM Tumor Saliency Overlay" />
+          </div>
+
+          <div class="notes-box">
+            <strong style="color: var(--accent-cyan);">🎓 Pathologist & Student Study Notes:</strong>
+            <p id="diag-notes" style="margin-top: 4px; font-size: 0.8rem;"></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Federated Learning & Blockchain Rollback Simulator -->
+      <div class="glass-panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>⛓️</span>
+            <span>Blockchain State Machine & Byzantine Defense Simulator</span>
+          </div>
+          <span style="font-size: 0.78rem; font-family: var(--font-mono); color: var(--accent-purple);" id="panel-round-indicator">Block #1</span>
+        </div>
+
+        <!-- Rollback Alert Banner -->
+        <div class="rollback-alert" id="rollback-banner">
+          <div style="display: flex; align-items: center; gap: 8px; font-weight: 800; color: #fda4af;">
+            <span style="font-size: 1.2rem;">⚠️</span>
+            <span>AUTONOMOUS STATE ROLLBACK TRIGGERED ON-CHAIN!</span>
+          </div>
+          <p id="rollback-reason" style="margin-top: 6px; font-size: 0.8rem; color: #fecdd3; line-height: 1.5;"></p>
+        </div>
+
+        <div style="font-size: 0.82rem; color: var(--text-muted); display: flex; justify-content: space-between;">
+          <span>Consortium Hospital Nodes (Hamamatsu, Aperio, Philips Whole-Slide Scanners):</span>
+          <span style="color: var(--accent-cyan); font-family: var(--font-mono); font-size: 0.74rem;">FLTrust Bootstrapped</span>
+        </div>
+
+        <!-- 10 Hospital Node Grid -->
+        <div class="hospital-grid" id="hospital-grid">
+          <!-- Populated dynamically via JS -->
+        </div>
+
+        <!-- Interactive Simulation Controls -->
+        <div class="sim-controls">
+          <button class="btn btn-success" onclick="stepSimulation(false)">
+            <span>🔄</span>
+            <span>Run Honest FL Round</span>
+          </button>
+          <button class="btn btn-danger" onclick="stepSimulation(true)">
+            <span>☣️</span>
+            <span>Inject Poisoning Attack</span>
+          </button>
+        </div>
+
+        <!-- Blockchain Event Ledger -->
+        <div>
+          <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 8px; display: flex; justify-content: space-between;">
+            <span>IMMUTABLE ON-CHAIN EVENT LEDGER:</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono);">SHA-256 CERTIFIED</span>
+          </div>
+          <div class="ledger-container" id="event-ledger">
+            <!-- Populated dynamically via JS -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentSamples = [];
+    let selectedSampleIndex = 0;
+    let autoPilotInterval = null;
+    let tensorModifier = { pleomorphism: 0.0, mitotic: 0.0, margin: 0.0 };
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        
+        document.getElementById('val-accuracy').innerText = data.diagnostic_accuracy_percent + '%';
+        document.getElementById('val-f1').innerText = data.f1_score;
+        document.getElementById('val-hospitals').innerText = `${data.active_hospitals} / ${data.total_hospitals}`;
+        document.getElementById('val-slashed').innerText = `${data.cumulative_slashed_stake_eth.toFixed(1)} ETH`;
+        document.getElementById('val-round').innerText = `Round #${data.current_round}`;
+        document.getElementById('panel-round-indicator').innerText = `Block #${data.current_round}`;
+
+        renderHospitals(data.quarantined_count, data.attack_mode !== 'None (Honest Epoch)');
+        renderLedger(data.recent_events);
+      } catch (e) {
+        console.error('Error fetching status:', e);
+      }
+    }
+
+    async function loadSamples() {
+      try {
+        const res = await fetch('/api/samples');
+        const data = await res.json();
+        currentSamples = data.samples;
+        
+        const container = document.getElementById('sample-list');
+        container.innerHTML = '';
+        currentSamples.forEach((s, idx) => {
+          const pill = document.createElement('div');
+          pill.className = `sample-pill ${idx === 0 ? 'active' : ''}`;
+          pill.onclick = () => selectSample(idx);
+          pill.innerHTML = `
+            <div>
+              <div class="sample-pill-title">${s.label}</div>
+              <div class="sample-pill-desc">${s.description}</div>
+            </div>
+            <span style="font-size: 1.2rem;">🔬</span>
+          `;
+          container.appendChild(pill);
+        });
+
+        // Trigger initial analysis
+        runAnalysis();
+      } catch (e) {
+        console.error('Error loading samples:', e);
+      }
+    }
+
+    function selectSample(idx) {
+      selectedSampleIndex = idx;
+      const pills = document.querySelectorAll('.sample-pill');
+      pills.forEach((p, i) => p.classList.toggle('active', i === idx));
+      runAnalysis();
+    }
+
+    function updateTensorModifier() {
+      const pleo = parseFloat(document.getElementById('sl-pleomorphism').value);
+      const mito = parseFloat(document.getElementById('sl-mitotic').value);
+      const marg = parseFloat(document.getElementById('sl-margin').value);
+
+      document.getElementById('val-pleomorphism').innerText = pleo.toFixed(1);
+      document.getElementById('val-mitotic').innerText = mito.toFixed(1);
+      document.getElementById('val-margin').innerText = marg.toFixed(1);
+
+      tensorModifier = { pleomorphism: pleo, mitotic: mito, margin: marg };
+      runAnalysis();
+    }
+
+    async function runAnalysis() {
+      if (!currentSamples[selectedSampleIndex]) return;
+      const sample = currentSamples[selectedSampleIndex];
+
+      const btn = document.getElementById('btn-analyze');
+      btn.innerText = 'Evaluating Biopsy Tensors...';
+
+      try {
+        // Apply slider modifiers to first 3 dimensions of the 64-dim feature vector
+        const modifiedFeatures = [...sample.features];
+        modifiedFeatures[0] += tensorModifier.pleomorphism;
+        modifiedFeatures[1] += tensorModifier.mitotic;
+        modifiedFeatures[2] += tensorModifier.margin;
+
+        const res = await fetch('/api/predict', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            features: modifiedFeatures,
+            disease: sample.disease,
+            modality: sample.modality
+          })
+        });
+        const report = await res.json();
+
+        document.getElementById('diag-box').style.display = 'block';
+        document.getElementById('diag-case-label').innerText = sample.label;
+        const badge = document.getElementById('diag-badge');
+        if (report.prediction === 'MALIGNANT') {
+          badge.className = 'badge-malignant';
+          badge.innerText = 'MALIGNANT';
+        } else {
+          badge.className = 'badge-benign';
+          badge.innerText = 'BENIGN';
+        }
+
+        document.getElementById('diag-prob').innerText = report.malignancy_probability + '%';
+        document.getElementById('diag-conf').innerText = report.confidence_percent + '%';
+        document.getElementById('diag-risk').innerText = report.risk_tier;
+        document.getElementById('diag-heatmap').src = report.grad_cam_heatmap_b64;
+        document.getElementById('diag-notes').innerText = report.student_study_notes;
+      } catch (e) {
+        console.error('Diagnostic inference error:', e);
+      } finally {
+        btn.innerText = '⚡ Analyze Biopsy Slide (AI Copilot Evaluation)';
+      }
+    }
+
+    function renderHospitals(quarantinedCount, isAttackActive) {
+      const grid = document.getElementById('hospital-grid');
+      grid.innerHTML = '';
+      for (let i = 0; i < 10; i++) {
+        const chip = document.createElement('div');
+        const isQuarantined = i < quarantinedCount;
+        const isByzantine = (i < 3);
+
+        chip.className = `hospital-chip ${isQuarantined ? 'quarantined' : (isByzantine ? 'byzantine' : 'honest')}`;
+        chip.innerHTML = `
+          <strong>Center ${i + 1}</strong>
+          <span style="font-size: 0.68rem; font-family: var(--font-mono); font-weight: 700;">
+            ${isQuarantined ? 'SLASHED & QUARANTINED' : (isByzantine ? 'BYZANTINE NODE' : 'HONEST CONSENSUS')}
+          </span>
+          <span style="font-size: 0.65rem; color: var(--text-muted);">
+            ${i >= 6 ? 'Validator Committee' : 'Client Hospital'}
+          </span>
+        `;
+        chip.onclick = () => alert(`Hospital Center #${i + 1}\nRole: ${i >= 6 ? 'Decentralized Validator Committee' : 'Federated Training Node'}\nStatus: ${isQuarantined ? 'Quarantined for Byzantine Attack' : (isByzantine ? 'Compromised Node' : 'Active and Honest')}\nStaked: ${isQuarantined ? '0.0 ETH (Slashed)' : '40.0 ETH'}`);
+        grid.appendChild(chip);
+      }
+    }
+
+    function renderLedger(events) {
+      const ledger = document.getElementById('event-ledger');
+      ledger.innerHTML = '';
+      events.slice().reverse().forEach(ev => {
+        const entry = document.createElement('div');
+        entry.className = `ledger-entry ${ev.type || 'CERTIFIED'}`;
+        entry.innerHTML = `
+          <strong style="font-family: var(--font-mono); font-size: 0.72rem;">[${ev.type || 'EVENT'}]</strong>
+          <span>${ev.text}</span>
+        `;
+        ledger.appendChild(entry);
+      });
+    }
+
+    async function stepSimulation(injectAttack) {
+      try {
+        const res = await fetch('/api/simulate-step', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inject_attack: injectAttack })
+        });
+        const result = await res.json();
+
+        const banner = document.getElementById('rollback-banner');
+        if (result.rollback_executed) {
+          banner.style.display = 'block';
+          document.getElementById('rollback-reason').innerText = result.reason;
+        } else {
+          banner.style.display = 'none';
+        }
+
+        await fetchStatus();
+      } catch (e) {
+        alert('Simulation error: ' + e);
+      }
+    }
+
+    function toggleAutoPilot() {
+      const btn = document.getElementById('btn-autopilot');
+      if (autoPilotInterval) {
+        clearInterval(autoPilotInterval);
+        autoPilotInterval = null;
+        btn.innerHTML = '<span>▶️</span><span>Auto-Pilot FL Loop</span>';
+      } else {
+        btn.innerHTML = '<span>⏸️</span><span>Pause Auto-Pilot</span>';
+        let roundCounter = 0;
+        autoPilotInterval = setInterval(() => {
+          roundCounter++;
+          // Every 3rd round inject Byzantine attack to demonstrate self-healing defense!
+          const attack = (roundCounter % 3 === 0);
+          stepSimulation(attack);
+        }, 3000);
+      }
+    }
+
+    async function resetSystem() {
+      if (!confirm('Reset simulation back to Round 1 Genesis state?')) return;
+      try {
+        const res = await fetch('/api/reset', { method: 'POST' });
+        const data = await res.json();
+        document.getElementById('rollback-banner').style.display = 'none';
+        await fetchStatus();
+        alert('Platform reset to Round 1 Genesis state.');
+      } catch (e) {
+        alert('Reset error: ' + e);
+      }
+    }
+
+    async function exportAudit() {
+      try {
+        const res = await fetch('/api/audit-export');
+        const data = await res.json();
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Federated_Oncology_Audit_Round_${data.timestamp || 1}.json`;
+        a.click();
+      } catch (e) {
+        alert('Export error: ' + e);
+      }
+    }
+
+    // Initialize
+    loadSamples();
+    fetchStatus();
+    setInterval(fetchStatus, 3500);
+  </script>
+</body>
+</html>
