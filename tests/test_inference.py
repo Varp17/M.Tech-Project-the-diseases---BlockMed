@@ -49,8 +49,8 @@ def test_grad_cam_heatmap_generation():
         assert b64_img.startswith("data:image/png;base64,")
         assert len(b64_img) > 1000
 
-def test_copilot_five_finalized_diseases():
-    """Validates the 5 finalized disease modalities in Clinical AI Copilot."""
+def test_copilot_finalized_diseases():
+    """Validates the 4 finalized disease modalities in Clinical AI Copilot."""
     model = NumPyOncologyClassifier(seed=42)
     copilot = ClinicalCopilotEngine(model)
     vec = np.random.randn(64)
@@ -59,8 +59,7 @@ def test_copilot_five_finalized_diseases():
         "breast_cancer",
         "tuberculosis",
         "pneumonia",
-        "melanoma",
-        "diabetic_ulcer"
+        "melanoma"
     ]
 
     for d in finalized_diseases:

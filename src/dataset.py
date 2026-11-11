@@ -34,9 +34,9 @@ class OncologyHospitalDataset:
 
         # Scanner shifts (stain domain shifts in feature space)
         self.scanner_shifts = [
-            np.random.normal(0.15, 0.05, size=feature_dim),  # Scanner 0
-            np.zeros(feature_dim),                           # Scanner 1 (Baseline reference)
-            np.random.normal(-0.15, 0.05, size=feature_dim)  # Scanner 2
+            np.random.normal(0.08, 0.02, size=feature_dim),  # Scanner 0 (Center A - Hamamatsu)
+            np.zeros(feature_dim),                           # Scanner 1 (Center B - Aperio / Baseline reference)
+            np.random.normal(-0.08, 0.02, size=feature_dim)  # Scanner 2 (Center C - Philips)
         ]
 
         self.hospital_data = self._generate_heterogeneous_partitions()
@@ -44,7 +44,7 @@ class OncologyHospitalDataset:
         self.disease_catalog = self._initialize_disease_catalog()
 
     def _initialize_disease_catalog(self) -> Dict[str, Dict[str, Any]]:
-        """Initializes the official 5 finalized clinical disease modalities for Indian Healthcare."""
+        """Initializes the official 4 finalized clinical disease modalities for Indian Healthcare."""
         return {
             "breast_cancer": {
                 "name": "Invasive Breast Carcinoma (IDC vs. Fibroadenoma)",
@@ -77,14 +77,6 @@ class OncologyHospitalDataset:
                 "benchmark": "ISIC Archive (International Skin Imaging Collaboration)",
                 "scanner_specs": "Polarized dermatoscope with 10x magnification",
                 "key_biomarkers": "ABCD criteria: Asymmetry, Border irregularity, Color variegation, Diameter >6mm"
-            },
-            "diabetic_ulcer": {
-                "name": "Diabetic Foot Ulceration & Tissue Necrosis",
-                "modality": "Clinical Macroscopic Photography & Metabolic Panel",
-                "icd_11": "BD54 (Diabetic foot ulcer)",
-                "benchmark": "MICCAI DFU Challenge & Medetec Wound Repository",
-                "scanner_specs": "Standardized clinical photography with wound ruler",
-                "key_biomarkers": "Granulation ratio, peripheral callous rim, necrotic depth, HbA1c elevation"
             }
         }
 
@@ -104,8 +96,7 @@ class OncologyHospitalDataset:
             "breast_cancer": 0.10,
             "tuberculosis": 0.20,
             "pneumonia": 0.05,
-            "melanoma": 0.25,
-            "diabetic_ulcer": -0.10
+            "melanoma": 0.25
         }
         offset = disease_offsets.get(disease_key, 0.0)
 
@@ -127,11 +118,11 @@ class OncologyHospitalDataset:
             n_malignant = int(self.samples_per_hospital * prop_malignant)
             n_benign = self.samples_per_hospital - n_malignant
 
-            # Sample latent features
-            x_benign = np.random.randn(n_benign, self.feature_dim) * 0.8 - 0.5 * self.true_hyperplane + shift
+            # Sample latent features with calibrated clinical signal-to-noise ratio
+            x_benign = np.random.randn(n_benign, self.feature_dim) * 0.7 - 1.1 * self.true_hyperplane + shift
             y_benign = np.zeros(n_benign, dtype=int)
 
-            x_malignant = np.random.randn(n_malignant, self.feature_dim) * 0.8 + 0.5 * self.true_hyperplane + shift
+            x_malignant = np.random.randn(n_malignant, self.feature_dim) * 0.7 + 1.1 * self.true_hyperplane + shift
             y_malignant = np.ones(n_malignant, dtype=int)
 
             X = np.vstack([x_benign, x_malignant])
@@ -146,10 +137,10 @@ class OncologyHospitalDataset:
     def _generate_server_root_dataset(self, samples: int = 80) -> Tuple[np.ndarray, np.ndarray]:
         """Generates a small, clean, balanced root dataset collected at the central lab (Scanner 1)."""
         n_half = samples // 2
-        x_benign = np.random.randn(n_half, self.feature_dim) * 0.8 - 0.5 * self.true_hyperplane
+        x_benign = np.random.randn(n_half, self.feature_dim) * 0.7 - 1.1 * self.true_hyperplane
         y_benign = np.zeros(n_half, dtype=int)
 
-        x_malignant = np.random.randn(n_half, self.feature_dim) * 0.8 + 0.5 * self.true_hyperplane
+        x_malignant = np.random.randn(n_half, self.feature_dim) * 0.7 + 1.1 * self.true_hyperplane
         y_malignant = np.ones(n_half, dtype=int)
 
         X = np.vstack([x_benign, x_malignant])

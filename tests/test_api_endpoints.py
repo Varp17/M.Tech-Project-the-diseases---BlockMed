@@ -33,7 +33,6 @@ def test_api_samples(client):
     assert "oncology" in modalities
     assert "pulmonary" in modalities
     assert "dermatology" in modalities
-    assert "cardiometabolic" in modalities
 
 def test_api_hospitals(client):
     res = client.get("/api/hospitals")
@@ -187,8 +186,8 @@ def test_api_diseases(client):
     res = client.get("/api/diseases")
     assert res.status_code == 200
     data = res.json()
-    assert data["total_diseases"] == 5
-    expected_keys = {"breast_cancer", "tuberculosis", "pneumonia", "melanoma", "diabetic_ulcer"}
+    assert data["total_diseases"] == 4
+    expected_keys = {"breast_cancer", "tuberculosis", "pneumonia", "melanoma"}
     assert set(data["catalog"].keys()) == expected_keys
     for d in data["disease_list"]:
         assert "icd_11" in d

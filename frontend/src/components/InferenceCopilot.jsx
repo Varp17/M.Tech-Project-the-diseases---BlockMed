@@ -67,7 +67,7 @@ export default function InferenceCopilot({
                   Filter by Priority Disease:
                 </span>
                 <span style={{ fontSize: '0.72rem', color: 'var(--google-blue)', fontWeight: 600 }}>
-                  5 Priority Modalities
+                  4 Priority Modalities
                 </span>
               </div>
               <div className="preset-chips" style={{ marginBottom: 0 }}>
@@ -121,17 +121,6 @@ export default function InferenceCopilot({
                   }}
                 >
                   <span>Cutaneous Melanoma</span>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-chip ${selectedDiseaseFilter === 'diabetic_ulcer' ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedDiseaseFilter('diabetic_ulcer')
-                    const first = samples.find(s => s.disease === 'diabetic_ulcer')
-                    if (first) setSelectedSample(first)
-                  }}
-                >
-                  <span>Diabetic Foot Ulcer</span>
                 </button>
               </div>
 

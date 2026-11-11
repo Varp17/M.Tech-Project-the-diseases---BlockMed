@@ -188,7 +188,7 @@ def get_system_status() -> Dict[str, Any]:
 
 @app.get("/api/diseases")
 def get_finalized_diseases() -> Dict[str, Any]:
-    """Returns the official 5 finalized clinical disease modalities for Indian Community Healthcare AI."""
+    """Returns the official 4 finalized clinical disease modalities for Indian Community Healthcare AI."""
     return {
         "total_diseases": len(dataset.disease_catalog),
         "catalog": dataset.disease_catalog,
@@ -219,13 +219,6 @@ def get_preset_samples() -> Dict[str, Any]:
     # 4. Cutaneous Melanoma Vectors (Dermoscopy)
     dermal_melanoma = np.random.randn(64) * 0.5 + 0.75 * true_hyp
     dermal_benign_nevus = np.random.randn(64) * 0.5 - 0.50 * true_hyp
-
-    # 5. Diabetic Foot Ulcer & Wound Vectors
-    dermal_ulcer = np.random.randn(64) * 0.5 + 0.35 * true_hyp
-    dermal_gangrene = np.random.randn(64) * 0.5 + 0.65 * true_hyp
-
-    # 6. Sepsis / Critical Care Vector
-    metabolic_sepsis = np.random.randn(64) * 0.5 + 0.85 * true_hyp
 
     return {
         "samples": [
@@ -295,20 +288,11 @@ def get_preset_samples() -> Dict[str, Any]:
             {
                 "id": "sample_derm_02",
                 "modality": "dermatology",
-                "disease": "diabetic_ulcer",
-                "label": "Case #DFU-719: Diabetic Neuropathic Ulcer (Dermatology)",
-                "description": "58-year-old female with type 2 diabetes, planter surface ulcer, callous rim.",
-                "features": dermal_ulcer.tolist(),
-                "modality_title": "Clinical Wound Photo"
-            },
-            {
-                "id": "sample_meta_01",
-                "modality": "cardiometabolic",
-                "disease": "sepsis",
-                "label": "Case #SEP-122: Critical Sepsis & Thrombocytopenia (Lab Panel)",
-                "description": "44-year-old male, acute febrile infection, platelets 38k/uL, serum CRP > 95 mg/L.",
-                "features": metabolic_sepsis.tolist(),
-                "modality_title": "Automated Hematology Panel"
+                "disease": "melanoma",
+                "label": "Case #MEL-112: Benign Dysplastic Nevus (Dermatology)",
+                "description": "39-year-old female, pigmented skin macule, uniform pigmentation, sharp borders.",
+                "features": dermal_benign_nevus.tolist(),
+                "modality_title": "Dermoscopy Photo"
             }
         ]
     }
