@@ -1,0 +1,44 @@
+{
+  "checked_at": "2026-11-19T18:27:19.197557+00:00",
+  "python_tests_passed": 149,
+  "frontend_node_tests_passed": 14,
+  "local_evm_contract_tests_passed": 4,
+  "frontend_build": "passed",
+  "frontend_lint": "passed",
+  "git_whitespace_check": "passed",
+  "browser_checks": [
+    "first admin setup and required authentication",
+    "server-bound annotation review identity",
+    "viewer permissions and direct API403",
+    "logout and revoked-session401 clears protected UI",
+    "saved annotation revisions/export/split guards",
+    "actual public research image model inference",
+    "gradient-derived Grad-CAM",
+    "verified local EVM connection and checkpoint readback",
+    "FHIR R4 local fixture metadata and explicit report read",
+    "offline linked FHIR research Bundle export",
+    "password rotation revokes previous sessions",
+    "desktop and mobile layout; no page errors"
+  ],
+  "public_image_model_id": "blockmed-image-v1-f5b5265eca0c4476ef83afc6c7fe3b9d41a551c4a46b3f2077cb6c3be4a1c220",
+  "public_image_metrics": {
+    "sample_count": 621,
+    "accuracy": 0.855072463768116,
+    "precision": 0.835214446952596,
+    "recall": 0.9560723514211886,
+    "specificity": 0.688034188034188,
+    "f1_score": 0.891566265060241,
+    "auroc": 0.9226241745621591
+  },
+  "local_chain_readback_verified": true,
+  "clinical_use_validated": false,
+  "real_hospital_connected": false,
+  "external_chain_deployed": false,
+  "default_image_model_enabled": false,
+  "limitations": [
+    "Public benchmark is low-resolution pediatric data; a previous baseline already exposed its test split.",
+    "FHIR integration was tested against a loopback software fixture, not a real hospital.",
+    "Local deterministic EVM accounts never hold real funds.",
+    "Application-managed at-rest encryption, MFA and independent clinical validation remain unimplemented."
+  ]
+}

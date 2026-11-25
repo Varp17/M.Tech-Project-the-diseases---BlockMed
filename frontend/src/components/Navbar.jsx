@@ -6,7 +6,8 @@ import {
   Network,
   Database,
   Download,
-  RotateCcw
+  RotateCcw,
+  LogOut
 } from 'lucide-react'
 
 export default function Navbar({
@@ -17,7 +18,11 @@ export default function Navbar({
   onOpenTopology,
   onOpenCrm,
   onExportAudit,
-  onResetSim
+  onResetSim,
+  busy,
+  session,
+  capabilities,
+  onLogout
 }) {
   return (
     <header className="app-header">
@@ -27,12 +32,12 @@ export default function Navbar({
         </div>
         <div className="brand-headings">
           <h1>
-            <span>Google Health</span>
+            <span>BlockMed</span>
             <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>|</span>
-            <span style={{ color: 'var(--google-blue)' }}>Federated Oncology Grid</span>
-            <span className="brand-badge">M.Tech Thesis</span>
+            <span style={{ color: 'var(--google-blue)' }}>Federated Learning Lab</span>
+            <span className="brand-badge">Research</span>
           </h1>
-          <p>Decentralized Multi-Hospital Learning • Blockchain Consensus • Autonomous Rollback Defense</p>
+          <p>Synthetic experiments • Local checkpoints • Dataset annotation review</p>
         </div>
       </div>
 
@@ -42,7 +47,7 @@ export default function Navbar({
         <input
           type="text"
           id="global-search-input"
-          placeholder="Search hospitals, scanners, modalities, or patient cases..."
+          placeholder="Search simulated centers or synthetic samples…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           aria-label="Search hospitals, scanners, or cases"
@@ -72,63 +77,67 @@ export default function Navbar({
             className={`dot-indicator ${backendConnected ? 'animate-pulse-glow' : ''}`}
             style={{ background: backendConnected ? 'var(--google-green)' : 'var(--google-red)' }}
           ></span>
-          <span>{backendConnected ? 'SYSTEM LIVE • PORT 8000' : 'API DISCONNECTED (RETRYING)'}</span>
+          <span>{backendConnected === null ? 'CONNECTING…' : backendConnected ? 'RESEARCH SERVER CONNECTED' : 'API UNAVAILABLE · RETRYING'}</span>
         </div>
 
         <button
           id="btn-papers-modal"
           className="btn"
           onClick={onOpenPapers}
-          title="View comparative analysis of verified base papers"
-          aria-label="Open literature gap matrix"
+          title="Open repository research references"
+          aria-label="Open research references"
         >
           <BookOpen size={15} color="var(--google-blue)" />
-          <span>Literature Gap Matrix</span>
+          <span>References</span>
         </button>
 
         <button
           id="btn-topology-modal"
           className="btn"
           onClick={onOpenTopology}
-          title="View interconnected hospital mTLS mesh and RBAC matrix"
-          aria-label="Open consortium mesh and RBAC topology"
+          title="View proposed research architecture"
+          aria-label="Open research architecture"
         >
           <Network size={15} color="var(--google-blue)" />
-          <span>Consortium Mesh & RBAC</span>
+          <span>Architecture</span>
         </button>
 
         <button
           id="btn-crm-modal"
           className="btn"
           onClick={onOpenCrm}
-          title="View longitudinal patient CRM and ABDM electronic consent artifacts"
-          aria-label="Open patient CRM and ABHA registry"
+          title="View simulated patient records"
+          aria-label="Open simulated patient registry"
         >
           <Database size={15} color="var(--google-blue)" />
-          <span>Patient CRM & ABHA</span>
+          <span>Demo registry</span>
         </button>
 
-        <button
+        {capabilities.export && <button
           id="btn-audit-export"
           className="btn"
           onClick={onExportAudit}
-          title="Export full cryptographic ledger for thesis defense"
-          aria-label="Export cryptographic audit dossier"
+          disabled={busy}
+          title="Export local research audit state"
+          aria-label="Export research audit"
         >
           <Download size={15} color="var(--google-blue)" />
-          <span>Export Audit Dossier</span>
-        </button>
+          <span>Export audit</span>
+        </button>}
 
-        <button
+        {capabilities.administer && <button
           id="btn-reset-sim"
           className="btn"
           onClick={onResetSim}
-          title="Reset platform to Round 1 Genesis state"
-          aria-label="Reset federated learning platform"
+          disabled={busy || backendConnected !== true}
+          title="Reset synthetic simulation"
+          aria-label="Reset research simulation"
         >
           <RotateCcw size={15} color="var(--google-red)" />
           <span>Reset</span>
-        </button>
+        </button>}
+        <div className="session-badge"><strong>{session.user?.username}</strong><span>{session.user?.role}</span>{!session.auth_enabled && <small>Authentication disabled</small>}</div>
+        {session.auth_enabled && <button className="btn" onClick={onLogout}><LogOut size={15} />Sign out</button>}
       </div>
     </header>
   )

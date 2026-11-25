@@ -1,114 +1,142 @@
 #!/usr/bin/env python3
-"""
-Cross-Platform Universal Launcher for Self-Healing Federated Oncology Platform
-Works seamlessly on Windows, macOS, and Linux.
-Usage: python start.py
+"""Build and launch the local BlockMed research platform.
+
+The server requires a local user account by default. Bind to loopback and
+require an explicit host setting for access from another machine.
 """
 
+import argparse
+import json
 import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
 import sys
 import time
-import subprocess
-import webbrowser
-import urllib.request
 import urllib.error
+import urllib.request
+import webbrowser
+from uuid import uuid4
 
-# Ensure UTF-8 stdout encoding on Windows
-if hasattr(sys.stdout, "reconfigure"):
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
 
-PORT = int(os.environ.get("PORT", 8000))
-ROOT_DIR = os.path.abspath(os.path.dirname(__file__))
+ROOT_DIR = Path(__file__).resolve().parent
 
-print("=" * 80)
-print("[+] STARTING SELF-HEALING BLOCKCHAIN FEDERATED ONCOLOGY PLATFORM")
-print("=" * 80)
-print(f"OS Platform: {sys.platform}")
-print(f"Working Directory: {ROOT_DIR}\n")
 
-# 1. Detect Virtual Environment Python Executable
 def find_python_executable():
-    candidates = [
-        # Windows venv
-        os.path.join(ROOT_DIR, ".venv", "Scripts", "python.exe"),
-        os.path.join(ROOT_DIR, "venv", "Scripts", "python.exe"),
-        # Unix/macOS venv
-        os.path.join(ROOT_DIR, ".venv", "bin", "python"),
-        os.path.join(ROOT_DIR, "venv", "bin", "python"),
-        # Current runtime
-        sys.executable
-    ]
-    for c in candidates:
-        if os.path.exists(c) and os.access(c, os.X_OK):
-            return c
+    for folder, executable in ((".venv/Scripts", "python.exe"), ("venv/Scripts", "python.exe"),
+                               (".venv/bin", "python"), ("venv/bin", "python")):
+        candidate = ROOT_DIR / folder / executable
+        if candidate.is_file():
+            return str(candidate)
     return sys.executable
 
-python_bin = find_python_executable()
-print(f"[Launcher] Using Python Runtime: {python_bin}")
 
-# 2. Check essential packages
-try:
-    check_cmd = [python_bin, "-c", "import fastapi, uvicorn, numpy; print('OK')"]
-    out = subprocess.check_output(check_cmd, cwd=ROOT_DIR).decode().strip()
-    if "OK" not in out:
-        raise Exception("Missing packages")
-    print("[OK] Core dependencies verified (FastAPI, Uvicorn, NumPy).\n")
-except Exception:
-    print("[*] Installing required dependencies...")
-    subprocess.check_call([python_bin, "-m", "pip", "install", "fastapi", "uvicorn", "numpy", "matplotlib"], cwd=ROOT_DIR)
+def prepare_frontend():
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise RuntimeError("Node.js/npm is required to build the dashboard. Install Node.js, then launch again.")
+    frontend = ROOT_DIR / "frontend"
+    if not (frontend / "node_modules" / "vite").is_dir():
+        subprocess.run([npm, "ci"], cwd=frontend, check=True)
+    # Rebuild every start: a stale dist folder otherwise silently serves old UI.
+    subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
 
-# 2b. Ensure React Frontend build is ready
-frontend_dist = os.path.join(ROOT_DIR, "frontend", "dist")
-frontend_dir = os.path.join(ROOT_DIR, "frontend")
-if os.path.exists(frontend_dir) and not os.path.exists(frontend_dist):
-    print("[*] Compiling React dashboard bundle...")
-    try:
-        subprocess.check_call(["npm", "run", "build"], cwd=frontend_dir, shell=True)
-        print("[OK] React frontend built successfully.\n")
-    except Exception as e:
-        print(f"[!] React build skipped ({e}). Falling back to static dashboard.\n")
 
-# 3. Launch Server Process
-server_cmd = [
-    python_bin, "-m", "uvicorn", "src.server:app",
-    "--host", "0.0.0.0",
-    "--port", str(PORT)
-]
-
-print(f"[*] Launching FastAPI Server on http://localhost:{PORT}...")
-server_proc = subprocess.Popen(server_cmd, cwd=ROOT_DIR)
-
-# 4. Wait for Server Health & Auto-Launch Default Browser
-def wait_and_open_browser(max_retries=30):
-    url = f"http://localhost:{PORT}/api/status"
-    for i in range(max_retries):
+def wait_for_server(process, host, port, timeout=30, startup_id=None):
+    address = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    address = f"[{address}]" if ":" in address else address
+    base_url = f"http://{address}:{port}"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"API process exited with code {process.returncode}; inspect the startup error above.")
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "HealthCheck"})
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                if resp.status == 200:
-                    app_url = f"http://localhost:{PORT}/"
-                    print(f"\n[+] Platform is LIVE at {app_url}")
-                    print(f"[+] Interactive OpenAPI / Swagger Docs at: http://localhost:{PORT}/docs")
-                    print("[+] Opening clinical research dashboard in your default browser...\n")
-                    webbrowser.open(app_url)
-                    return True
-        except Exception:
-            time.sleep(0.5)
-    print(f"⚠️ Server startup check timed out. Please visit http://localhost:{PORT}/ manually.")
-    return False
+            with urllib.request.urlopen(base_url + "/api/health", timeout=1) as response:
+                payload = json.load(response)
+            own_service = (payload.get("startup_id") == startup_id if startup_id is not None
+                           else payload.get("process_id") == process.pid)
+            if payload.get("status") == "OPERATIONAL" and own_service:
+                return base_url
+        except (OSError, ValueError, urllib.error.URLError):
+            pass
+        time.sleep(0.25)
+    raise RuntimeError("API startup timed out; inspect the server output above.")
 
-try:
-    wait_and_open_browser()
-    server_proc.wait()
-except KeyboardInterrupt:
-    print("\n[Launcher] Shutting down platform gracefully...")
-    server_proc.terminate()
+
+def stop_server(process):
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        # The venv executable is a redirector on Windows. Stop its process
+        # group first, then the owned tree if graceful shutdown is unavailable.
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+            process.wait(timeout=5)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    else:
+        process.terminate()
     try:
-        server_proc.wait(timeout=3)
+        process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        server_proc.kill()
-    print("[Launcher] Platform stopped.")
-    sys.exit(0)
+        process.kill()
+        process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Launch BlockMed's local research dashboard")
+    parser.add_argument("--host", default=os.environ.get("BLOCKMED_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--image-model", type=Path, help="Load an explicitly selected verified research image bundle")
+    parser.add_argument("--check", action="store_true", help="Verify runtime and build dashboard, then exit")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    if args.image_model and not all((args.image_model / name).is_file() for name in ("manifest.json", "weights.pt")):
+        parser.error("--image-model must point to a bundle with manifest.json and weights.pt")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    python_bin = find_python_executable()
+    try:
+        subprocess.run(
+            [python_bin, "-c", "import fastapi, uvicorn, numpy, PIL, pydantic, multipart"],
+            cwd=ROOT_DIR, check=True,
+        )
+        prepare_frontend()
+    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        print(f"Startup preparation failed: {exc}\nInstall Python dependencies with:\n"
+              f'  "{python_bin}" -m pip install -r requirements.txt', file=sys.stderr)
+        return 1
+    if args.check:
+        print("Runtime and dashboard build verified.")
+        return 0
+    startup_id = uuid4().hex
+    server_environment = {**os.environ, "BLOCKMED_STARTUP_ID": startup_id}
+    if args.image_model:
+        server_environment["BLOCKMED_IMAGE_MODEL_DIR"] = str(args.image_model.resolve())
+    process = subprocess.Popen(
+        [python_bin, "-m", "uvicorn", "src.server:app", "--host", args.host, "--port", str(args.port)],
+        cwd=ROOT_DIR, env=server_environment,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    )
+    try:
+        url = wait_for_server(process, args.host, args.port, startup_id=startup_id)
+        print(f"BlockMed research dashboard: {url}\nAPI documentation: {url}/docs", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        return process.wait()
+    except KeyboardInterrupt:
+        return 0
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        stop_server(process)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

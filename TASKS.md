@@ -1,4 +1,12 @@
 # AUTONOMOUS OPTIMIZATION & STABILIZATION TASK TRACKER
+
+> **17 November 2026 audit correction:** The completed items below describe
+> historical prototype checks. They do not establish clinical correctness,
+> blockchain deployment, real hospital integration, or healthcare compliance.
+> The current platform is explicitly a synthetic research simulator. See
+> `docs/13_Engineering_Audit_and_Research_Plan.md` for implemented corrections
+> and the remaining requirements for a trained, independently tested image model.
+
 **Project:** India's Community Clinical AI & Self-Healing Blockchain-Orchestrated Federated Learning Platform  
 **Target:** `v:\M.Tech Research and Development`  
 **Standard:** Engineering Agent Production Specification  

@@ -1,15 +1,11 @@
-import React, { useState, useEffect } from 'react'
-import {
-  Activity,
-  ShieldAlert,
-  BrainCircuit,
-  Sparkles,
-  Network,
-  BookOpen,
-  AlertTriangle
-} from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Activity, ShieldAlert, BrainCircuit, Sparkles, Network, BookOpen, AlertTriangle, ClipboardCheck } from 'lucide-react'
 import './App.css'
-
+import { createLatestRequest, IMAGE_DISEASES, imageRequestContext, isStalePrediction, jsonPost, requestJson, roleCapabilities } from './api'
+import AuthGate from './components/AuthGate'
+import UserAdmin from './components/UserAdmin'
+import IntegrationsPanel from './components/IntegrationsPanel'
+import AccountSecurity from './components/AccountSecurity'
 import Navbar from './components/Navbar'
 import MetricsGrid from './components/MetricsGrid'
 import HospitalGrid from './components/HospitalGrid'
@@ -17,589 +13,288 @@ import LedgerStream from './components/LedgerStream'
 import InferenceCopilot from './components/InferenceCopilot'
 import FederatedControls from './components/FederatedControls'
 import PhenotypesView from './components/PhenotypesView'
+import AnnotationReview from './components/AnnotationReview'
 import { LiteratureModal, TopologyModal, CrmModal } from './components/Modals'
 
 export default function App() {
+  return <AuthGate>{({ session, onLogout, onSessionChange }) => <ResearchWorkspace key={session.user?.id || 'local-development'} session={session} onLogout={onLogout} onSessionChange={onSessionChange} />}</AuthGate>
+}
+
+function ResearchWorkspace({ session, onLogout, onSessionChange }) {
+  const capabilities = roleCapabilities(session)
   const [status, setStatus] = useState(null)
   const [hospitals, setHospitals] = useState([])
   const [samples, setSamples] = useState([])
   const [selectedSample, setSelectedSample] = useState(null)
   const [prediction, setPrediction] = useState(null)
-  const [loadingStep, setLoadingStep] = useState(false)
   const [loadingPredict, setLoadingPredict] = useState(false)
   const [lastEvent, setLastEvent] = useState(null)
-  const [showPapersModal, setShowPapersModal] = useState(false)
   const [errorMsg, setErrorMsg] = useState(null)
   const [unsupervised, setUnsupervised] = useState(null)
-  const [daemonLoading, setDaemonLoading] = useState(false)
-  const [inferenceMode, setInferenceMode] = useState('preset') // 'preset' | 'upload'
+  const [inferenceMode, setInferenceMode] = useState('preset')
   const [uploadedFile, setUploadedFile] = useState(null)
   const [uploadPreview, setUploadPreview] = useState(null)
   const [uploadModality, setUploadModality] = useState('oncology')
-  const [loadingUpload, setLoadingUpload] = useState(false)
-  const [showTopologyModal, setShowTopologyModal] = useState(false)
-  const [showCrmModal, setShowCrmModal] = useState(false)
-  const [topologyData, setTopologyData] = useState(null)
-  const [crmData, setCrmData] = useState(null)
+  const [uploadDisease, setUploadDisease] = useState('breast_cancer')
   const [diseases, setDiseases] = useState([])
   const [selectedDiseaseFilter, setSelectedDiseaseFilter] = useState('all')
-
-  // Google Navigation & Search State
-  const [activeTab, setActiveTab] = useState('overview') // 'overview' | 'inference' | 'federated' | 'unsupervised' | 'topology' | 'papers'
+  const [activeTab, setActiveTab] = useState('overview')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedAttackType, setSelectedAttackType] = useState('stealth_evasion')
-  const [hospitalFilter, setHospitalFilter] = useState('all') // 'all' | 'honest' | 'quarantined' | 'compromised'
-  const [backendConnected, setBackendConnected] = useState(true)
+  const [hospitalFilter, setHospitalFilter] = useState('all')
+  const [backendConnected, setBackendConnected] = useState(null)
+  const [lastUpdated, setLastUpdated] = useState(null)
+  const [activeAction, setActiveAction] = useState(null)
+  const actionLock = useRef(false)
+  const [predictionRequests] = useState(createLatestRequest)
+  const [telemetryRequests] = useState(createLatestRequest)
+  const [catalogRequests] = useState(createLatestRequest)
+  const [modalRequests] = useState(createLatestRequest)
+  const [modal, setModal] = useState(null)
+  const [modalData, setModalData] = useState(null)
+  const [modalError, setModalError] = useState(null)
 
-  // Fetch initial system telemetry
-  const fetchStatus = async () => {
-    try {
-      const res = await fetch('/api/status')
-      if (res.ok) {
-        const data = await res.json()
-        setStatus(data)
-        setBackendConnected(true)
-      } else {
-        setBackendConnected(false)
-      }
-    } catch {
-      setBackendConnected(false)
-    }
-  }
+  const refreshTelemetry = useCallback(async () => {
+    const result = await telemetryRequests.run(async signal => {
+      const [nextStatus, nextHospitals] = await Promise.all([
+        requestJson('/api/status', { signal }), requestJson('/api/hospitals', { signal })
+      ])
+      return { nextStatus, nextHospitals }
+    })
+    if (!result) return
+    if (result.error) { setBackendConnected(false); return }
+    setStatus(result.data.nextStatus)
+    setHospitals(result.data.nextHospitals.hospitals || [])
+    setBackendConnected(true)
+    setLastUpdated(new Date())
+  }, [telemetryRequests])
 
-  const fetchHospitals = async () => {
-    try {
-      const res = await fetch('/api/hospitals')
-      if (res.ok) {
-        const data = await res.json()
-        setHospitals(data.hospitals || [])
-      }
-    } catch (err) {
-      console.error('Error fetching hospitals:', err)
+  const loadCatalog = useCallback(async () => {
+    const result = await catalogRequests.run(async signal => Promise.allSettled([
+      requestJson('/api/samples', { signal }), requestJson('/api/diseases', { signal }),
+      requestJson('/api/unsupervised/clusters', { signal })
+    ]))
+    if (!result) return
+    if (result.error) { setErrorMsg(result.error.message); return }
+    const [sampleData, diseaseData, clusterData] = result.data
+    if (sampleData.status === 'fulfilled') {
+      const nextSamples = sampleData.value.samples || []
+      setSamples(nextSamples)
+      setSelectedSample(previous => previous || nextSamples[0] || null)
     }
-  }
-
-  const fetchDiseases = async () => {
-    try {
-      const res = await fetch('/api/diseases')
-      if (res.ok) {
-        const data = await res.json()
-        setDiseases(data.disease_list || [])
-      }
-    } catch (err) {
-      console.error('Error fetching diseases:', err)
-    }
-  }
-
-  const fetchSamples = async () => {
-    try {
-      const res = await fetch('/api/samples')
-      if (res.ok) {
-        const data = await res.json()
-        const smps = data.samples || []
-        setSamples(smps)
-        if (smps.length > 0 && !selectedSample) {
-          setSelectedSample(smps[0])
-        }
-      }
-    } catch (err) {
-      console.error('Error fetching samples:', err)
-    }
-  }
-
-  const fetchUnsupervised = async () => {
-    try {
-      const res = await fetch('/api/unsupervised/clusters')
-      if (res.ok) {
-        const data = await res.json()
-        setUnsupervised(data)
-      }
-    } catch (err) {
-      console.error('Error fetching unsupervised clusters:', err)
-    }
-  }
-
-  const handleToggleDaemon = async () => {
-    setDaemonLoading(true)
-    try {
-      const isRunning = status?.daemon?.daemon_active
-      const endpoint = isRunning ? '/api/daemon/stop' : '/api/daemon/start'
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ interval_seconds: 1800 })
-      })
-      if (res.ok) {
-        await fetchStatus()
-      }
-    } catch (err) {
-      console.error('Daemon toggle error:', err)
-    } finally {
-      setDaemonLoading(false)
-    }
-  }
+    if (diseaseData.status === 'fulfilled') setDiseases(diseaseData.value.disease_list || [])
+    if (clusterData.status === 'fulfilled') setUnsupervised(clusterData.value)
+    const failures = result.data.filter(response => response.status === 'rejected')
+    if (failures.length) setErrorMsg(`Some research data could not be loaded: ${failures[0].reason.message}`)
+  }, [catalogRequests])
 
   useEffect(() => {
-    const loadAll = async () => {
-      await Promise.all([
-        fetchStatus(),
-        fetchHospitals(),
-        fetchSamples(),
-        fetchDiseases(),
-        fetchUnsupervised()
-      ])
+    let stopped = false
+    let timer
+    const poll = async () => {
+      await refreshTelemetry()
+      if (!stopped) timer = setTimeout(poll, 4000)
     }
-    loadAll()
+    const initial = setTimeout(() => { poll(); loadCatalog() }, 0)
+    return () => {
+      stopped = true
+      clearTimeout(initial)
+      clearTimeout(timer)
+      telemetryRequests.cancel()
+      catalogRequests.cancel()
+      predictionRequests.cancel()
+      modalRequests.cancel()
+    }
+  }, [refreshTelemetry, loadCatalog, telemetryRequests, catalogRequests, predictionRequests, modalRequests])
 
-    const timer = setInterval(() => {
-      fetchStatus()
-      fetchHospitals()
-    }, 4000)
-    return () => clearInterval(timer)
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useEffect(() => () => { if (uploadPreview) URL.revokeObjectURL(uploadPreview) }, [uploadPreview])
 
-  // Execute FL simulation step
-  const handleSimStep = async (injectAttack = false) => {
-    setLoadingStep(true)
+  const invalidatePrediction = () => {
+    predictionRequests.cancel()
+    setPrediction(null)
+    setLoadingPredict(false)
     setErrorMsg(null)
-    try {
-      const res = await fetch('/api/simulate-step', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inject_attack: injectAttack, attack_type: selectedAttackType })
-      })
-      if (!res.ok) throw new Error('Simulation step failed')
-      const data = await res.json()
-      setLastEvent(data)
-      await fetchStatus()
-      await fetchHospitals()
-    } catch (err) {
-      setErrorMsg(err.message)
-    } finally {
-      setLoadingStep(false)
+  }
+  const changeMode = value => { invalidatePrediction(); setInferenceMode(value) }
+  const changeDisease = value => {
+    invalidatePrediction()
+    setSelectedDiseaseFilter(value)
+    setSelectedSample(samples.find(sample => value === 'all' || sample.disease === value) || null)
+  }
+  const changeModality = value => { invalidatePrediction(); setUploadModality(value); setUploadDisease(IMAGE_DISEASES[value]?.[0] || '') }
+  const changeUploadDisease = value => { invalidatePrediction(); setUploadDisease(value) }
+  const handleFileChange = event => {
+    invalidatePrediction()
+    const file = event.target.files?.[0]
+    setUploadedFile(null)
+    setUploadPreview(null)
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setErrorMsg('Choose a JPEG, PNG, or WebP image.'); event.target.value = ''; return
     }
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setErrorMsg('Choose a nonempty image of at most 10 MiB.'); event.target.value = ''; return
+    }
+    setUploadedFile(file)
+    setUploadPreview(URL.createObjectURL(file))
   }
 
-  // Reset simulation
-  const handleReset = async () => {
-    if (!window.confirm('Reset platform to Genesis Round 1 state?')) return
-    try {
-      const res = await fetch('/api/reset', { method: 'POST' })
-      if (res.ok) {
-        setLastEvent(null)
-        setPrediction(null)
-        await fetchStatus()
-        await fetchHospitals()
-      }
-    } catch (err) {
-      console.error('Error resetting simulation:', err)
-    }
-  }
-
-  // Run Biopsy Prediction
-  const handlePredict = async (sample) => {
+  const handlePredict = async sample => {
+    if (!capabilities.predict) { setErrorMsg('Your viewer role allows reading the workspace. A researcher or reviewer account is required to run a prediction.'); return }
     const target = sample || selectedSample
     if (!target) return
+    invalidatePrediction()
     setSelectedSample(target)
     setLoadingPredict(true)
-    try {
-      const res = await fetch('/api/predict', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          features: target.features,
-          modality: target.modality || 'oncology',
-          disease: target.disease || (selectedDiseaseFilter !== 'all' ? selectedDiseaseFilter : undefined)
-        })
-      })
-      if (!res.ok) throw new Error('Inference server failed')
-      const data = await res.json()
-      setPrediction(data)
-    } catch (err) {
-      setErrorMsg(err.message)
-    } finally {
-      setLoadingPredict(false)
-    }
+    const result = await predictionRequests.run(signal => requestJson('/api/predict', {
+      ...jsonPost({ features: target.features, modality: target.modality || 'oncology', disease: target.disease }), signal
+    }))
+    if (!result) return
+    setLoadingPredict(false)
+    if (result.error) { setErrorMsg(result.error.message); return }
+    setPrediction({ ...result.data, input_label: target.label, input_id: target.id })
   }
 
-  // Handle local image file selection
-  const handleFileChange = (e) => {
-    const file = e.target.files[0]
-    if (file) {
-      setUploadedFile(file)
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        setUploadPreview(reader.result)
-      }
-      reader.readAsDataURL(file)
-    }
-  }
-
-  // Upload and infer custom image
   const handlePredictImage = async () => {
+    if (!capabilities.predict) { setErrorMsg('A researcher or reviewer account is required to inspect an image.'); return }
     if (!uploadedFile) return
-    setLoadingUpload(true)
+    let context
+    try { context = imageRequestContext(uploadModality, uploadDisease) }
+    catch (error) { setErrorMsg(error.message); return }
+    invalidatePrediction()
+    setLoadingPredict(true)
+    const formData = new FormData()
+    formData.append('file', uploadedFile)
+    formData.append('modality', context.modality)
+    formData.append('disease', context.disease)
+    // Upload context is independent of the synthetic sample filter.
+    const result = await predictionRequests.run(signal => requestJson('/api/predict-image', {
+      method: 'POST', body: formData, signal
+    }))
+    if (!result) return
+    setLoadingPredict(false)
+    if (result.error) { setErrorMsg(result.error.message); return }
+    setPrediction({ ...result.data, input_label: uploadedFile.name })
+  }
+
+  const runAction = async (name, task) => {
+    if (actionLock.current) return
+    actionLock.current = true
+    setActiveAction(name)
     setErrorMsg(null)
-    try {
-      const formData = new FormData()
-      formData.append('file', uploadedFile)
-      formData.append('modality', uploadModality)
-      if (selectedDiseaseFilter !== 'all') {
-        formData.append('disease', selectedDiseaseFilter)
-      }
-
-      const res = await fetch('/api/predict-image', {
-        method: 'POST',
-        body: formData
-      })
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}))
-        throw new Error(errData.detail || 'Image inference failed')
-      }
-      const data = await res.json()
-      setPrediction(data)
-    } catch (err) {
-      setErrorMsg(err.message)
-    } finally {
-      setLoadingUpload(false)
-    }
+    try { await task() } catch (error) { setErrorMsg(error.message) }
+    finally { actionLock.current = false; setActiveAction(null) }
+  }
+  const handleSimStep = injectAttack => runAction('step', async () => {
+    invalidatePrediction()
+    const data = await requestJson('/api/simulate-step', {
+      ...jsonPost({ inject_attack: injectAttack, attack_type: selectedAttackType }), timeoutMs: 90000
+    })
+    setLastEvent(data)
+    await refreshTelemetry()
+  })
+  const handleToggleDaemon = () => runAction('daemon', async () => {
+    await requestJson(status?.daemon?.daemon_active ? '/api/daemon/stop' : '/api/daemon/start', jsonPost({ interval_seconds: 1800 }))
+    await refreshTelemetry()
+  })
+  const handleReset = () => {
+    if (!window.confirm('Reset synthetic training state and its simulated event history? Saved annotations are retained.')) return
+    runAction('reset', async () => {
+      invalidatePrediction()
+      await requestJson('/api/reset', { method: 'POST' })
+      setLastEvent(null)
+      await refreshTelemetry()
+      await loadCatalog()
+    })
+  }
+  const handleExportAudit = () => runAction('export', async () => {
+    const data = await requestJson('/api/audit-export')
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `BlockMed_Research_Audit_Round_${status?.current_round || 0}.json`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  })
+  const closeModal = useCallback(() => { modalRequests.cancel(); setModal(null) }, [modalRequests])
+  const openModal = async name => {
+    modalRequests.cancel()
+    setModal(name)
+    setModalData(null)
+    setModalError(null)
+    if (name === 'papers') return
+    const result = await modalRequests.run(signal => requestJson(name === 'topology' ? '/api/network/topology' : '/api/crm/patients', { signal }))
+    if (!result) return
+    if (result.error) setModalError(result.error.message)
+    else setModalData(result.data)
   }
 
-  // Export Cryptographic Audit Dossier JSON
-  const handleExportAudit = async () => {
-    try {
-      const res = await fetch('/api/audit-export')
-      if (res.ok) {
-        const data = await res.json()
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `Blockchain_FL_Audit_Ledger_Round_${status?.current_round || 1}.json`
-        a.click()
-        URL.revokeObjectURL(url)
-      }
-    } catch (e) {
-      console.error('Audit export error:', e)
-    }
-  }
-
-  // Open Network Topology Mesh & RBAC Explorer
-  const handleOpenTopology = async () => {
-    setShowTopologyModal(true)
-    if (!topologyData) {
-      try {
-        const res = await fetch('/api/network/topology')
-        if (res.ok) setTopologyData(await res.json())
-      } catch (e) {
-        console.error('Topology fetch error:', e)
-      }
-    }
-  }
-
-  // Open Patient CRM & ABHA Consent Explorer
-  const handleOpenCrm = async () => {
-    setShowCrmModal(true)
-    if (!crmData) {
-      try {
-        const res = await fetch('/api/crm/patients')
-        if (res.ok) setCrmData(await res.json())
-      } catch (e) {
-        console.error('CRM fetch error:', e)
-      }
-    }
-  }
-
-  // Filtered Hospital List based on search and status filter
-  const filteredHospitals = hospitals.filter((h) => {
-    const q = searchQuery.toLowerCase().trim()
-    const matchesSearch =
-      !q ||
-      h.name.toLowerCase().includes(q) ||
-      h.scanner.toLowerCase().includes(q) ||
-      h.role.toLowerCase().includes(q) ||
-      `center ${h.center_number}`.toLowerCase().includes(q)
-
-    let matchesFilter = true
-    if (hospitalFilter === 'honest') matchesFilter = !h.is_quarantined && !h.is_byzantine
-    if (hospitalFilter === 'quarantined') matchesFilter = h.is_quarantined
-    if (hospitalFilter === 'compromised') matchesFilter = h.is_byzantine
-
+  const q = searchQuery.toLowerCase().trim()
+  const filteredHospitals = hospitals.filter(hospital => {
+    const matchesSearch = !q || [hospital.name, hospital.scanner, hospital.role, `center ${hospital.center_number}`].some(value => String(value || '').toLowerCase().includes(q))
+    const matchesFilter = hospitalFilter === 'all' || (hospitalFilter === 'honest' && !hospital.is_quarantined && !hospital.is_byzantine) ||
+      (hospitalFilter === 'quarantined' && hospital.is_quarantined) || (hospitalFilter === 'compromised' && hospital.is_byzantine)
     return matchesSearch && matchesFilter
   })
-
-  // Filtered Patient Samples based on 5-disease selection and search query
-  const filteredSamples = samples.filter((s) => {
-    const q = searchQuery.toLowerCase().trim()
-    const matchesSearch = !q || s.label.toLowerCase().includes(q) || s.description.toLowerCase().includes(q) || s.modality.toLowerCase().includes(q)
-    const matchesDisease = selectedDiseaseFilter === 'all' || s.disease === selectedDiseaseFilter
-    return matchesSearch && matchesDisease
-  })
-
-  const papersData = [
-    {
-      id: '2205.11096',
-      title: 'FedNorm: Modality-Based Normalization for Federated Learning in Medical Imaging',
-      authors: 'Mostafa El-Khamy et al. (arXiv:2205.11096)',
-      gap: 'Addresses scanner heterogeneity (CT/MRI/Histology) but provides zero defense against adversarial Byzantine poisoning.',
-      solution: 'Our framework embeds multi-scanner profiling (Hamamatsu, Aperio, Philips) with FLTrust and dynamic rollback thresholds.'
-    },
-    {
-      id: '2304.13360',
-      title: 'Blockchain-based Federated Learning with SMPC Model Verification Against Poisoning Attack',
-      authors: 'Kalapaaking, Khalil, Yi (arXiv:2304.13360)',
-      gap: 'Extreme cryptographic SMPC computation latency (minutes-to-hours per round) for high-resolution oncology models.',
-      solution: 'Decouples heavy weights off-chain; leverages fast trust bootstrapping with lightweight SHA-256 state anchoring.'
-    },
-    {
-      id: '2307.00543',
-      title: 'Defending Against Poisoning Attacks in Federated Learning with Blockchain',
-      authors: 'Dong, Wang, Sun, Kampffmeyer, Knottenbelt, Xing (IEEE TAI 2023)',
-      gap: 'Quadratic O(N^2) peer validation bandwidth overhead; no state recovery or parameter rollback mechanism if attack slips.',
-      solution: 'Replaces O(N^2) voting with rotating M-of-N Validator Committee and introduces autonomous state rollback.'
-    },
-    {
-      id: '2310.13403',
-      title: 'BRFL: A Blockchain-based Byzantine-Robust Federated Learning Model',
-      authors: 'Li, Xia, Li, Wang (JPDC 2023 / arXiv:2310.13403)',
-      gap: 'Spectral clustering fails under non-IID cancer distributions; passive on-chain logging without automated rollback.',
-      solution: 'Uses clean server root vector for trust scoring; triggers multi-validator rollback on EMA performance degradation.'
-    },
-    {
-      id: '2312.00035',
-      title: 'FBChain: Efficient Blockchain FL with Accurate Model Verification',
-      authors: 'Xu, Wang, Guo, et al. (arXiv:2312.00035)',
-      gap: 'Rigid static validation thresholds penalize honest models early; no state rollback mechanism.',
-      solution: 'Dynamic adaptive thresholds with full state dictionary backtracking to last certified checkpoint.'
-    },
-    {
-      id: 'applsci-15-05472',
-      title: 'Privacy-Preserving Poisoning-Resistant Blockchain-Based FL for IoMT (PPBFL)',
-      authors: 'MDPI Applied Sciences, 2025 (applsci-15-05472)',
-      gap: 'Proactive-only defense: when subtle slow-poisoning stealth attacks pass, the global model remains permanently poisoned.',
-      solution: 'Closed-loop architecture: First-line FLTrust filter + Second-line Validator Committee state rollback & stake slashing.'
-    }
-  ]
+  const filteredSamples = samples.filter(sample => (selectedDiseaseFilter === 'all' || sample.disease === selectedDiseaseFilter) &&
+    (!q || [sample.label, sample.description, sample.modality].some(value => String(value || '').toLowerCase().includes(q))))
+  const stalePrediction = isStalePrediction(prediction, status)
 
   return (
     <div className="app-container">
-      {/* Top Header / Google App Bar */}
-      <Navbar
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
-        backendConnected={backendConnected}
-        onOpenPapers={() => setShowPapersModal(true)}
-        onOpenTopology={handleOpenTopology}
-        onOpenCrm={handleOpenCrm}
-        onExportAudit={handleExportAudit}
-        onResetSim={handleReset}
-      />
-
-      {/* Google Tab Navigation */}
-      <nav className="google-tab-nav" aria-label="Dashboard Sections">
-        <button
-          className={`google-tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          <Activity size={16} />
-          <span>Dashboard Overview</span>
-        </button>
-
-        <button
-          className={`google-tab-btn ${activeTab === 'inference' ? 'active' : ''}`}
-          onClick={() => setActiveTab('inference')}
-        >
-          <BrainCircuit size={16} />
-          <span>Clinical Copilot & Grad-CAM</span>
-        </button>
-
-        <button
-          className={`google-tab-btn ${activeTab === 'federated' ? 'active' : ''}`}
-          onClick={() => setActiveTab('federated')}
-        >
-          <ShieldAlert size={16} />
-          <span>Federated Training & Attacks</span>
-        </button>
-
-        <button
-          className={`google-tab-btn ${activeTab === 'unsupervised' ? 'active' : ''}`}
-          onClick={() => setActiveTab('unsupervised')}
-        >
-          <Sparkles size={16} />
-          <span>Unsupervised Phenotypes (K-Means)</span>
-        </button>
-
-        <button
-          className={`google-tab-btn ${activeTab === 'topology' ? 'active' : ''}`}
-          onClick={() => setActiveTab('topology')}
-        >
-          <Network size={16} />
-          <span>Consortium Mesh & CRM</span>
-        </button>
-
-        <button
-          className={`google-tab-btn ${activeTab === 'papers' ? 'active' : ''}`}
-          onClick={() => setActiveTab('papers')}
-        >
-          <BookOpen size={16} />
-          <span>Thesis Literature Defense</span>
-        </button>
-      </nav>
-
-      {!backendConnected && (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          padding: '12px 18px',
-          background: 'rgba(234, 67, 53, 0.12)',
-          border: '1px solid var(--google-red)',
-          borderRadius: '12px',
-          color: 'var(--google-red)',
-          fontSize: '0.88rem',
-          fontWeight: 600
-        }}>
-          <AlertTriangle size={18} />
-          <span>Connection Alert: FastAPI backend server at :8000 is unreachable. Live simulation data is paused.</span>
-          <button
-            onClick={() => { fetchStatus(); fetchHospitals(); fetchSamples(); }}
-            className="btn"
-            style={{
-              marginLeft: 'auto',
-              padding: '4px 12px',
-              fontSize: '0.78rem',
-              borderColor: 'var(--google-red)',
-              color: 'var(--google-red)'
-            }}
-          >
-            Retry Connection
-          </button>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          padding: '12px 18px',
-          background: 'rgba(234, 67, 53, 0.12)',
-          border: '1px solid var(--google-red)',
-          borderRadius: '12px',
-          color: 'var(--google-red)',
-          fontSize: '0.88rem',
-          fontWeight: 600
-        }}>
-          <AlertTriangle size={18} />
-          <span>Simulation Alert: {errorMsg}</span>
-          <button
-            onClick={() => setErrorMsg(null)}
-            style={{
-              marginLeft: 'auto',
-              background: 'none',
-              border: 'none',
-              color: 'inherit',
-              cursor: 'pointer',
-              fontWeight: 700
-            }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Key System Metrics Grid */}
-      <MetricsGrid status={status} />
-
-      {/* Federated Controls & Attack Injector */}
-      <FederatedControls
-        loadingStep={loadingStep}
-        handleSimStep={handleSimStep}
-        selectedAttackType={selectedAttackType}
-        setSelectedAttackType={setSelectedAttackType}
-        status={status}
-        daemonLoading={daemonLoading}
-        handleToggleDaemon={handleToggleDaemon}
-        lastEvent={lastEvent}
-        activeTab={activeTab}
-      />
-
-      {/* Main Dashboard 2-Column Section */}
-      <div className="main-dashboard-grid">
-        {/* Left Column: Consortium Grid & Ledger */}
-        {(activeTab === 'overview' || activeTab === 'federated' || activeTab === 'topology') && (
-          <div className="panel-section">
-            <HospitalGrid
-              filteredHospitals={filteredHospitals}
-              hospitalFilter={hospitalFilter}
-              setHospitalFilter={setHospitalFilter}
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-              attackActive={status?.attack_mode !== 'None (Honest Epoch)'}
-            />
-
-            <LedgerStream
-              events={status?.recent_events}
-              latestHash={status?.latest_certified_hash}
-            />
-          </div>
-        )}
-
-        {/* Right Column: Diagnostic Copilot & Inference Gateway */}
-        {(activeTab === 'overview' || activeTab === 'inference') && (
-          <div className="panel-section">
-            <InferenceCopilot
-              inferenceMode={inferenceMode}
-              setInferenceMode={setInferenceMode}
-              selectedDiseaseFilter={selectedDiseaseFilter}
-              setSelectedDiseaseFilter={setSelectedDiseaseFilter}
-              setUploadModality={setUploadModality}
-              uploadModality={uploadModality}
-              diseases={diseases}
-              samples={samples}
-              filteredSamples={filteredSamples}
-              selectedSample={selectedSample}
-              setSelectedSample={setSelectedSample}
-              handlePredict={handlePredict}
-              handleFileChange={handleFileChange}
-              uploadPreview={uploadPreview}
-              uploadedFile={uploadedFile}
-              handlePredictImage={handlePredictImage}
-              loadingUpload={loadingUpload}
-              prediction={prediction}
-              loadingPredict={loadingPredict}
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-            />
-          </div>
-        )}
+      <Navbar searchQuery={searchQuery} setSearchQuery={setSearchQuery} backendConnected={backendConnected}
+        onOpenPapers={() => openModal('papers')} onOpenTopology={() => openModal('topology')}
+        onOpenCrm={() => openModal('crm')} onExportAudit={handleExportAudit} onResetSim={handleReset} busy={Boolean(activeAction)}
+        session={session} capabilities={capabilities} onLogout={onLogout} />
+      <div className="research-notice" role="note">
+        <strong>Research simulation</strong>
+        <span>Training data, centers, and penalties are simulated. Clinical use and image diagnosis are unvalidated. Annotations are saved locally for a future independently evaluated dataset.</span>
+        <small>{lastUpdated ? `Telemetry updated ${lastUpdated.toLocaleTimeString()}${backendConnected === false ? ' · stale' : ''}` : 'Connecting to the research server…'}</small>
       </div>
-
-      {/* Unsupervised Disease Phenotype Discovery Tab */}
-      {(activeTab === 'overview' || activeTab === 'unsupervised') && (
-        <PhenotypesView unsupervised={unsupervised} />
-      )}
-
-      {/* Modals */}
-      <LiteratureModal
-        show={showPapersModal}
-        onClose={() => setShowPapersModal(false)}
-        papersData={papersData}
-      />
-
-      <TopologyModal
-        show={showTopologyModal}
-        onClose={() => setShowTopologyModal(false)}
-        topologyData={topologyData}
-      />
-
-      <CrmModal
-        show={showCrmModal}
-        onClose={() => setShowCrmModal(false)}
-        crmData={crmData}
-      />
+      <nav className="google-tab-nav" aria-label="Research sections">
+        {[
+          ['overview', Activity, 'Overview'], ['inference', BrainCircuit, 'Model exploration'],
+          ['annotations', ClipboardCheck, 'Annotation review'], ['federated', ShieldAlert, 'Training & attacks'],
+          ['unsupervised', Sparkles, 'Synthetic clusters']
+        ].map(([key, Icon, label]) => <button key={key} className={`google-tab-btn ${activeTab === key ? 'active' : ''}`} aria-pressed={activeTab === key} onClick={() => setActiveTab(key)}><Icon size={16} />{label}</button>)}
+        <button className="google-tab-btn" onClick={() => openModal('topology')}><Network size={16} />Architecture</button>
+        <button className="google-tab-btn" onClick={() => openModal('papers')}><BookOpen size={16} />References</button>
+        <button className={`google-tab-btn ${activeTab === 'integrations' ? 'active' : ''}`} aria-pressed={activeTab === 'integrations'} onClick={() => setActiveTab('integrations')}>Integrations</button>
+        {session.auth_enabled && <button className={`google-tab-btn ${activeTab === 'security' ? 'active' : ''}`} aria-pressed={activeTab === 'security'} onClick={() => setActiveTab('security')}>Account security</button>}
+        {capabilities.administer && session.auth_enabled && <button className={`google-tab-btn ${activeTab === 'accounts' ? 'active' : ''}`} aria-pressed={activeTab === 'accounts'} onClick={() => setActiveTab('accounts')}>Manage accounts</button>}
+      </nav>
+      {backendConnected === false && <div className="status-callout callout-rollback" role="status"><AlertTriangle size={20} /><span>Server unavailable. Previously loaded telemetry may be stale.</span><button className="btn" onClick={() => { refreshTelemetry(); loadCatalog() }}>Retry connection</button></div>}
+      {errorMsg && <div className="status-callout callout-rollback" role="alert"><AlertTriangle size={20} /><span>{errorMsg}</span><button className="btn" aria-label="Dismiss error" onClick={() => setErrorMsg(null)}>Dismiss</button></div>}
+      {(activeTab === 'overview' || activeTab === 'federated') && <>
+        <MetricsGrid status={status} />
+        <FederatedControls loadingStep={activeAction === 'step'} busy={Boolean(activeAction) || backendConnected !== true}
+          handleSimStep={handleSimStep} selectedAttackType={selectedAttackType} setSelectedAttackType={setSelectedAttackType}
+          status={status} daemonLoading={activeAction === 'daemon'} handleToggleDaemon={handleToggleDaemon} lastEvent={lastEvent} activeTab={activeTab}
+          canSimulate={capabilities.simulate} canAdminister={capabilities.administer} />
+      </>}
+      <div className={`main-dashboard-grid ${activeTab !== 'overview' ? 'single-panel' : ''}`}>
+        {(activeTab === 'overview' || activeTab === 'federated') && <div className="panel-section">
+          <HospitalGrid filteredHospitals={filteredHospitals} hospitalFilter={hospitalFilter} setHospitalFilter={setHospitalFilter}
+            searchQuery={searchQuery} setSearchQuery={setSearchQuery} attackActive={Boolean(status?.attack_mode && status.attack_mode !== 'None (Honest Epoch)')} />
+          <LedgerStream events={status?.recent_events} latestHash={status?.latest_certified_hash} />
+        </div>}
+        {(activeTab === 'overview' || activeTab === 'inference') && <InferenceCopilot inferenceMode={inferenceMode} setInferenceMode={changeMode}
+          selectedDiseaseFilter={selectedDiseaseFilter} setSelectedDiseaseFilter={changeDisease} setUploadModality={changeModality}
+          uploadModality={uploadModality} uploadDisease={uploadDisease} setUploadDisease={changeUploadDisease} imageModel={status?.image_model} diseases={diseases} samples={samples} filteredSamples={filteredSamples}
+          selectedSample={selectedSample} handlePredict={handlePredict} handleFileChange={handleFileChange}
+          uploadPreview={uploadPreview} uploadedFile={uploadedFile} handlePredictImage={handlePredictImage}
+          prediction={stalePrediction ? null : prediction} stalePrediction={stalePrediction} loadingPredict={loadingPredict} modelBusy={activeAction === 'step' || activeAction === 'reset'} canPredict={capabilities.predict} searchQuery={searchQuery} setSearchQuery={setSearchQuery} />}
+      </div>
+      {activeTab === 'annotations' && <AnnotationReview selectedSample={selectedSample} uploadedFile={uploadedFile} inferenceMode={inferenceMode} samples={samples}
+        onSelectSample={sample => { invalidatePrediction(); setSelectedSample(sample) }} onFileChange={handleFileChange}
+        onChangeMode={changeMode} diseases={diseases} uploadPreview={uploadPreview} session={session} capabilities={capabilities} />}
+      {activeTab === 'accounts' && capabilities.administer && session.auth_enabled && <UserAdmin currentUser={session.user} />}
+      {activeTab === 'integrations' && <IntegrationsPanel session={session} prediction={stalePrediction ? null : prediction} />}
+      {activeTab === 'security' && session.auth_enabled && <AccountSecurity onSessionChange={onSessionChange} />}
+      {(activeTab === 'overview' || activeTab === 'unsupervised') && <PhenotypesView unsupervised={unsupervised} />}
+      <LiteratureModal show={modal === 'papers'} onClose={closeModal} />
+      <TopologyModal show={modal === 'topology'} onClose={closeModal} topologyData={modalData} error={modalError} onRetry={() => openModal('topology')} />
+      <CrmModal show={modal === 'crm'} onClose={closeModal} crmData={modalData} error={modalError} onRetry={() => openModal('crm')} />
     </div>
   )
 }

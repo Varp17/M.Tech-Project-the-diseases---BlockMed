@@ -1,141 +1,106 @@
-"""
-Multi-Modal Clinical Document & Image Type Classifier
-Classifies incoming clinical files (Lab Diagnostic PDF/Text, Chest X-Ray/CT,
-Microscopic Histopathology, Clinical Wound/Dermoscopy Photo) and extracts
-key clinical entities and biomarker patterns.
+"""Unvalidated document hints and unit-aware lab-text extraction for research.
+
+Color statistics cannot identify a disease or reliably establish image modality.
+Lab values are extracted without diagnosing disease or applying reference ranges.
 """
 
 import io
 import re
-from typing import Dict, Any, Tuple
+import warnings
+from typing import Any, Dict
+
 import numpy as np
 from PIL import Image
 
-class DocumentClassifierEngine:
-    """
-    Identifies document/image modalities:
-      - Type A: Lab Diagnostic Report / PDF Text Document
-      - Type B: Radiographic Scan (Chest X-Ray / CT)
-      - Type C: Microscopic Histopathology / Biopsy Whole Slide Staining
-      - Type D: Clinical External Photography (Wound, Bandage, Blood Clot, Rash)
-    """
 
+class DocumentClassifierEngine:
     @classmethod
     def classify_image_bytes(cls, image_bytes: bytes, filename: str = "") -> Dict[str, Any]:
-        """
-        Extracts visual characteristics (color distribution, entropy, brightness)
-        to categorize clinical imaging modality accurately and safely on laptop hardware.
-        """
-        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        w, h = img.size
-        arr = np.array(img, dtype=np.float32) / 255.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(image_bytes)) as original:
+                w, h = original.size
+                if w * h > 20_000_000:
+                    raise ValueError("Image exceeds the 20 megapixel processing limit")
+                original.thumbnail((256, 256))
+                arr = np.asarray(original.convert("RGB"), dtype=np.float32) / 255.0
 
-        r = arr[:, :, 0]
-        g = arr[:, :, 1]
-        b = arr[:, :, 2]
-
-        r_mean, g_mean, b_mean = float(np.mean(r)), float(np.mean(g)), float(np.mean(b))
+        r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+        r_mean, g_mean, b_mean = float(r.mean()), float(g.mean()), float(b.mean())
         color_variance = float(np.var([r_mean, g_mean, b_mean]))
-
-        # Hematoxylin & Eosin (H&E) staining has strong purple/pink (high R and B, lower G)
-        is_he_stain = (r_mean > 0.45 and b_mean > 0.40 and g_mean < 0.65 and color_variance > 0.003)
-
-        # Grayscale or near-grayscale indicates X-Ray / CT
-        rg_diff = float(np.mean(np.abs(r - g)))
-        rb_diff = float(np.mean(np.abs(r - b)))
-        is_radiography = (rg_diff < 0.035 and rb_diff < 0.035)
-
-        if is_radiography:
-            doc_type = "TYPE_B_RADIOGRAPHY"
-            modality = "pulmonary"
-            label = "Radiographic Scan (Chest X-Ray / CT)"
-            recommended_disease = "tuberculosis" if np.mean(arr) < 0.55 else "pneumonia"
-            confidence = 94.2
-        elif is_he_stain:
-            doc_type = "TYPE_C_HISTOPATHOLOGY"
-            modality = "oncology"
-            label = "Microscopic Histopathology (H&E Whole Slide)"
-            recommended_disease = "breast_cancer"
-            confidence = 96.8
+        is_grayscale = float(np.mean(np.abs(r - g))) < 0.035 and float(np.mean(np.abs(r - b))) < 0.035
+        is_pink_purple = r_mean > 0.45 and b_mean > 0.40 and g_mean < 0.65 and color_variance > 0.003
+        if is_grayscale:
+            doc_type, modality, label = "TYPE_B_RADIOGRAPHY", "pulmonary", "Grayscale image: confirm modality manually"
+        elif is_pink_purple:
+            doc_type, modality, label = "TYPE_C_HISTOPATHOLOGY", "oncology", "Pink/purple image: confirm modality manually"
         else:
-            doc_type = "TYPE_D_DERMAL_WOUND"
-            modality = "dermatology"
-            label = "Clinical Photography (Cutaneous Lesion / Wound)"
-            recommended_disease = "melanoma" if color_variance > 0.002 else "diabetic_ulcer"
-            confidence = 91.5
-
+            doc_type, modality, label = "TYPE_D_DERMAL_WOUND", None, "Color image: modality undetermined"
         return {
-            "document_type": doc_type,
-            "modality": modality,
-            "display_label": label,
-            "recommended_disease": recommended_disease,
-            "confidence_percent": confidence,
-            "image_dimensions": [w, h],
-            "color_signature": {
-                "r_mean": round(r_mean, 3),
-                "g_mean": round(g_mean, 3),
-                "b_mean": round(b_mean, 3),
-                "color_variance": round(color_variance, 5)
-            }
+            "document_type": doc_type, "modality": modality, "display_label": label,
+            "recommended_disease": None, "confidence_percent": None,
+            "classification_method": "unvalidated_color_heuristic", "requires_confirmation": True,
+            "clinical_validated": False, "image_dimensions": [w, h],
+            "limitations": "Color alone cannot establish modality, anatomy, disease, or diagnostic quality.",
+            "color_signature": {"r_mean": round(r_mean, 3), "g_mean": round(g_mean, 3),
+                                "b_mean": round(b_mean, 3), "color_variance": round(color_variance, 5)},
         }
 
     @classmethod
     def parse_lab_report_text(cls, text: str) -> Dict[str, Any]:
-        """
-        Lightweight entity & biomarker parser for Indian diagnostic laboratory reports
-        Extracts WBC, Platelets, CRP, HbA1c, Hemoglobin with normal range analysis.
-        """
-        results = {}
-
-        # 1. Platelet Count (/uL or lakhs)
-        plt_match = re.search(r"(?:platelet(?:s|\s+count)?|plt)[\s:]*([0-9]+(?:\.[0-9]+)?)\s*(?:k|lakhs|x10\^3|/ul)?", text, re.IGNORECASE)
-        if plt_match:
-            val = float(plt_match.group(1))
-            if val < 50:  # e.g., 38k or 1.5 lakhs
-                val = val * 1000 if val > 10 else val * 100000
-            results["platelet_count"] = {
-                "value": int(val),
-                "unit": "/uL",
-                "status": "CRITICALLY LOW" if val < 50000 else ("LOW" if val < 150000 else "NORMAL")
+        # Keep the printed numeric value. Normalize only when a recognized unit
+        # is explicitly present; 38, 38k and 38 lakhs are different quantities.
+        patterns = {
+            "platelet_count": r"(?:platelet(?:s|\s+count)?|plt)\b",
+            "crp_serum": r"(?:crp|c-reactive\s+protein)\b",
+            "hba1c": r"(?:hba1c|glycated\s+hemoglobin)\b",
+            "wbc_count": r"(?:wbc|tlc|total\s+leukocyte\s+count)\b",
+            "hemoglobin": r"(?:hemoglobin|haemoglobin|hgb|hb)\b",
+        }
+        number = r"([<>≤≥]?)\s*([0-9]+(?:,[0-9]{2,3})*(?:\.[0-9]+)?)"
+        units = r"(lakhs?(?:\s*/\s*[uµμ]l)?|(?:[x×]\s*)?10\s*\^?\s*[39]\s*/\s*[uµμlL]+|k(?:\s*/\s*[uµμ]l)?|/\s*[uµμ]l|cells\s*/\s*[uµμ]l|mg\s*/\s*(?:dl|l)|g\s*/\s*(?:dl|l)|mmol\s*/\s*mol|%)(?![A-Za-z0-9])"
+        results, parse_warnings = {}, []
+        for name, pattern in patterns.items():
+            matches = list(re.finditer(pattern + r"[\s:=]*" + number, text, re.IGNORECASE))
+            if not matches:
+                continue
+            if len(matches) > 1:
+                parse_warnings.append(f"Multiple {name} values found; first occurrence extracted. Verify dates and columns.")
+            match = matches[0]
+            unit_match = re.match(r"[ \t]*" + units, text[match.end():], re.IGNORECASE)
+            comparator, raw = match.group(1), match.group(2)
+            printed_unit = unit_match.group(1) if unit_match else ""
+            val = float(raw.replace(",", ""))
+            if not np.isfinite(val):
+                parse_warnings.append(f"{name}: numeric value is outside the supported range; verify the report.")
+                continue
+            unit = re.sub(r"\s+", "", printed_unit.lower()).replace("µ", "u").replace("μ", "u").replace("×", "x")
+            normalized, normalized_unit = None, None
+            if name in ("platelet_count", "wbc_count"):
+                if unit in ("/ul", "cells/ul"):
+                    normalized, normalized_unit = val, "/uL"
+                elif unit in ("k", "k/ul", "x10^3/ul", "10^3/ul", "x103/ul", "103/ul", "x10^9/l", "10^9/l", "x109/l", "109/l"):
+                    normalized, normalized_unit = val * 1000, "/uL"
+                elif unit.startswith("lakh"):
+                    normalized, normalized_unit = val * 100000, "/uL"
+            elif name == "crp_serum" and unit in ("mg/l", "mg/dl"):
+                normalized, normalized_unit = val * (10 if unit == "mg/dl" else 1), "mg/L"
+            elif name == "hba1c" and unit == "%":
+                normalized, normalized_unit = val, "%"
+            elif name == "hemoglobin" and unit in ("g/dl", "g/l"):
+                normalized, normalized_unit = val / (10 if unit == "g/l" else 1), "g/dL"
+            if normalized is not None and not np.isfinite(normalized):
+                normalized, normalized_unit = None, None
+            if normalized is None:
+                parse_warnings.append(f"{name}: missing or unsupported unit; no conversion or interpretation performed.")
+            results[name] = {
+                "value": val, "unit": printed_unit.strip() or None, "comparator": comparator or "=",
+                "normalized_value": normalized, "normalized_unit": normalized_unit,
+                "status": "NOT_INTERPRETED", "source_text": match.group(0) + (unit_match.group(0) if unit_match else ""),
             }
-
-        # 2. C-Reactive Protein (CRP)
-        crp_match = re.search(r"(?:crp|c-reactive protein)[\s:]*([0-9]+(?:\.[0-9]+)?)\s*(?:mg/l)?", text, re.IGNORECASE)
-        if crp_match:
-            val = float(crp_match.group(1))
-            results["crp_serum"] = {
-                "value": val,
-                "unit": "mg/L",
-                "status": "ELEVATED INFLAMMATION" if val > 10.0 else "NORMAL"
-            }
-
-        # 3. HbA1c Glycated Hemoglobin
-        hba1c_match = re.search(r"(?:hba1c|glycated hemoglobin)[\s:]*([0-9]+(?:\.[0-9]+)?)\s*%", text, re.IGNORECASE)
-        if hba1c_match:
-            val = float(hba1c_match.group(1))
-            results["hba1c"] = {
-                "value": val,
-                "unit": "%",
-                "status": "DIABETIC" if val >= 6.5 else ("PRE-DIABETIC" if val >= 5.7 else "NORMAL")
-            }
-
-        # 4. Total WBC Count
-        wbc_match = re.search(r"(?:wbc|tlc|total leukocyte count)[\s:]*([0-9]+(?:\.[0-9]+)?)", text, re.IGNORECASE)
-        if wbc_match:
-            val = float(wbc_match.group(1))
-            if val < 50:
-                val = val * 1000
-            results["wbc_count"] = {
-                "value": int(val),
-                "unit": "/uL",
-                "status": "LEUKOCYTOSIS" if val > 11000 else ("LEUKOPENIA" if val < 4000 else "NORMAL")
-            }
-
-        is_critical = any("CRITICAL" in v.get("status", "") or "ELEVATED" in v.get("status", "") for v in results.values())
         return {
-            "document_type": "TYPE_A_LAB_REPORT",
-            "modality": "cardiometabolic",
-            "extracted_biomarkers": results,
-            "critical_flags_detected": is_critical,
-            "inferred_disease": "sepsis" if (results.get("crp_serum", {}).get("value", 0) > 40 or results.get("platelet_count", {}).get("value", 200000) < 50000) else "diabetic_ulcer"
+            "document_type": "TYPE_A_LAB_REPORT", "modality": "laboratory",
+            "extracted_biomarkers": results, "critical_flags_detected": None, "inferred_disease": None,
+            "clinical_validated": False, "requires_review": True, "warnings": parse_warnings,
+            "limitations": "Text extraction only. Verify units, dates, reference ranges, and values against the original report.",
         }

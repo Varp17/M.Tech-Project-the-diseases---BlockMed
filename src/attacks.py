@@ -41,13 +41,14 @@ class AdditiveGaussianNoiseAttack:
     """
     Injects high-variance zero-mean Gaussian noise to destroy parameter convergence.
     """
-    def __init__(self, std_dev: float = 0.5):
+    def __init__(self, std_dev: float = 0.5, rng=None):
         self.std_dev = std_dev
+        self.rng = rng if rng is not None else np.random.RandomState(42)
 
     def craft_poisoned_update(self, clean_update: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
         poisoned = {}
         for k, v in clean_update.items():
-            noise = np.random.normal(loc=0.0, scale=self.std_dev, size=v.shape)
+            noise = self.rng.normal(loc=0.0, scale=self.std_dev, size=v.shape)
             poisoned[k] = v + noise
         return poisoned
 
@@ -64,13 +65,13 @@ class ModelReplacementAttack:
 
 class NeurotoxinStealthBackdoor:
     """
-    Neurotoxin Attack: Masks backdoor triggers by only updating gradient coordinates
-    that undergo infrequent changes during clean training.
-    Evades both norm clipping and cosine anomaly detectors.
+    Simplified sparse-update perturbation inspired by Neurotoxin.
+    This does not train a trigger or establish backdoor attack success rate.
     """
-    def __init__(self, sparsity_percentile: float = 30.0, poison_scale: float = 1.2):
+    def __init__(self, sparsity_percentile: float = 30.0, poison_scale: float = 1.2, rng=None):
         self.sparsity_percentile = sparsity_percentile
         self.poison_scale = poison_scale
+        self.rng = rng if rng is not None else np.random.RandomState(42)
 
     def craft_poisoned_update(
         self,
@@ -85,7 +86,7 @@ class NeurotoxinStealthBackdoor:
                 # Only inject poison into inactive coordinates (low gradient activity)
                 mask = (freq <= threshold)
                 poison_vec = v.copy()
-                poison_vec[mask] = v[mask] * self.poison_scale + np.random.normal(0, 0.01, size=v[mask].shape)
+                poison_vec[mask] = v[mask] * self.poison_scale + self.rng.normal(0, 0.01, size=v[mask].shape)
                 poisoned[k] = poison_vec
             else:
                 # Default heuristic: update smallest 20% magnitude weights
@@ -99,14 +100,14 @@ class NeurotoxinStealthBackdoor:
 
 class StealthEvasionPoisoningAttack:
     """
-    Stealth Evasion Attack (Papers 2307.00543 & 2310.13403):
-    Maintains positive cosine alignment with reference gradient g_0 to bypass
-    FLTrust trust scoring (TS_k > 0), while injecting orthogonal adversarial perturbations
-    that degrade validation performance below the rollback threshold.
+    Synthetic reference-aware perturbation heuristic.
+    Positive trust or validation degradation is not guaranteed; this is not a
+    faithful reproduction of a published attack or an orthogonal projection.
     """
-    def __init__(self, alignment_factor: float = 0.6, poison_intensity: float = 1.8):
+    def __init__(self, alignment_factor: float = 0.6, poison_intensity: float = 1.8, rng=None):
         self.alignment_factor = alignment_factor
         self.poison_intensity = poison_intensity
+        self.rng = rng if rng is not None else np.random.RandomState(42)
 
     def craft_poisoned_update(
         self,
@@ -117,7 +118,7 @@ class StealthEvasionPoisoningAttack:
         for k, v in clean_update.items():
             ref = server_reference_update[k] if (server_reference_update and k in server_reference_update) else v
             # Maintain positive projection along reference vector, but inject disruptive noise
-            noise = np.random.randn(*v.shape) * 0.05
+            noise = self.rng.randn(*v.shape) * 0.05
             poisoned[k] = (self.alignment_factor * ref) - (self.poison_intensity * np.sign(ref) * np.abs(v)) + noise
         return poisoned
 

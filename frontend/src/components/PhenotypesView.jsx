@@ -8,7 +8,7 @@ export default function PhenotypesView({ unsupervised }) {
       <div className="section-header">
         <div className="section-title">
           <Sparkles size={18} color="var(--google-amber)" />
-          <span>Unsupervised Disease Phenotype Discovery (Vectorized K-Means)</span>
+          <span>Synthetic feature clusters (K-Means)</span>
         </div>
         <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
           Latent Subtypes • {unsupervised.n_clusters} Clusters • Inertia: {unsupervised.inertia}
@@ -17,7 +17,7 @@ export default function PhenotypesView({ unsupervised }) {
 
       <div className="panel-body">
         <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-          Vectorized K-Means groups unlabeled patient feature tensors into latent pathological phenotypes without manual annotation, revealing hidden sub-cohorts and scanner variances:
+          K-Means groups generated feature vectors. Cluster names are demonstration labels and do not establish clinical phenotypes or diagnoses.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px' }}>
           {unsupervised.phenotype_catalog?.map((cl) => (
@@ -34,9 +34,9 @@ export default function PhenotypesView({ unsupervised }) {
                 {cl.name}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                <span>Cohort: {cl.patient_count} patients</span>
+                <span>Group: {cl.patient_count} synthetic samples</span>
                 <span className="font-mono" style={{ color: 'var(--google-blue)', fontWeight: 700 }}>
-                  {cl.percentage}% of Registry
+                  {cl.percentage}% of samples
                 </span>
               </div>
             </div>

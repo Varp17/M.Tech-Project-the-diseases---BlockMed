@@ -25,3 +25,13 @@ checkpoints_sim/
 *.zip
 *.docx
 
+# Local research metadata / generated evaluation artifacts
+data/
+reports/*.json
+artifacts/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+

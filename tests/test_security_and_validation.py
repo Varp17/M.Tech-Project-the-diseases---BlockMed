@@ -74,11 +74,19 @@ def test_cors_security_headers(client):
     assert res.headers.get("access-control-allow-credentials") == "true"
 
 def test_simulation_lock_thread_safety():
-    """Verify that simulation_lock is an acquired mutex and prevents conflicting access."""
-    assert isinstance(simulation_lock, type(threading.Lock()))
-    acquired = simulation_lock.acquire(blocking=False)
-    assert acquired is True
-    # Second non-blocking acquire must fail while held
-    second_acquire = simulation_lock.acquire(blocking=False)
-    assert second_acquire is False
-    simulation_lock.release()
+    """A concurrent thread cannot observe model state during a mutation."""
+    outcomes = []
+    def try_lock():
+        acquired = simulation_lock.acquire(timeout=0.05)
+        outcomes.append(acquired)
+        if acquired:
+            simulation_lock.release()
+    with simulation_lock:
+        worker = threading.Thread(target=try_lock)
+        worker.start()
+        worker.join(timeout=1)
+    assert outcomes == [False]
+    worker = threading.Thread(target=try_lock)
+    worker.start()
+    worker.join(timeout=1)
+    assert outcomes == [False, True]

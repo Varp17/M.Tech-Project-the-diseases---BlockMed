@@ -1,29 +1,30 @@
-"""
-Neural Network Architectures for Oncology Histopathology Classification
-Provides:
-1. Pure NumPy Logistic / Multi-Layer Perceptron Classifier (high-speed, reproducible)
-2. PyTorch Binary Oncology Classifier (with PyTorch fallback)
+"""Small NumPy MLP for the repository's synthetic binary research task.
+
+No image architecture or clinically trained checkpoint is provided here.
 """
 
 import numpy as np
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
+from src.evaluation import binary_classification_metrics
 
 class NumPyOncologyClassifier:
     """
-    Lightweight, vectorized neural classifier for BreakHis / histopathology feature classification.
-    Fully compatible with federated parameter aggregation without external framework lock-in.
+    Vectorized binary classifier compatible with federated parameter updates.
+    It has not been trained or validated on BreakHis or other patient images.
     """
     def __init__(self, input_dim: int = 64, hidden_dim: int = 32, lr: float = 0.05, seed: int = 42):
-        np.random.seed(seed)
+        if input_dim < 1 or hidden_dim < 1 or not np.isfinite(lr) or lr <= 0:
+            raise ValueError("Model dimensions and learning rate must be positive")
+        self.rng = np.random.RandomState(seed)
         self.input_dim = input_dim
         self.hidden_dim = hidden_dim
         self.lr = lr
 
         # He initialization
         self.weights = {
-            "W1": np.random.randn(input_dim, hidden_dim) * np.sqrt(2.0 / input_dim),
+            "W1": self.rng.randn(input_dim, hidden_dim) * np.sqrt(2.0 / input_dim),
             "b1": np.zeros((1, hidden_dim)),
-            "W2": np.random.randn(hidden_dim, 1) * np.sqrt(2.0 / hidden_dim),
+            "W2": self.rng.randn(hidden_dim, 1) * np.sqrt(2.0 / hidden_dim),
             "b2": np.zeros((1, 1))
         }
         # Momentum velocity buffers & regularizer
@@ -40,6 +41,9 @@ class NumPyOncologyClassifier:
         return 1.0 / (1.0 + np.exp(-np.clip(z, -15.0, 15.0)))
 
     def forward(self, X: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        X = np.asarray(X, dtype=float)
+        if X.ndim != 2 or X.shape[1] != self.input_dim or not len(X) or not np.all(np.isfinite(X)):
+            raise ValueError(f"Expected a nonempty finite matrix with {self.input_dim} features")
         # Layer 1 (ReLU)
         Z1 = np.dot(X, self.weights["W1"]) + self.weights["b1"]
         A1 = np.maximum(0, Z1)
@@ -69,6 +73,12 @@ class NumPyOncologyClassifier:
             - If return_metrics is False: delta_update (Dict[str, np.ndarray])
             - If return_metrics is True: Tuple[Dict[str, np.ndarray], Dict[str, Any]]
         """
+        X = np.asarray(X, dtype=float)
+        Y = np.asarray(Y).reshape(-1)
+        if epochs < 1 or batch_size < 1 or not isinstance(epochs, int) or not isinstance(batch_size, int):
+            raise ValueError("epochs and batch_size must be positive integers")
+        if X.ndim != 2 or len(X) != len(Y) or not len(Y) or not np.all(np.isin(Y, [0, 1])):
+            raise ValueError("Training requires matching nonempty features and binary labels")
         initial_weights = {k: v.copy() for k, v in self.weights.items()}
         num_samples = X.shape[0]
 
@@ -80,7 +90,7 @@ class NumPyOncologyClassifier:
         total_steps = 0
 
         for _ in range(epochs):
-            indices = np.random.permutation(num_samples)
+            indices = self.rng.permutation(num_samples)
             X_shuffled = X[indices]
             Y_shuffled = Y[indices]
 
@@ -140,29 +150,27 @@ class NumPyOncologyClassifier:
             return delta_update, metrics
         return delta_update
 
-    def evaluate(self, X: np.ndarray, Y: np.ndarray) -> Dict[str, float]:
-        """Computes Accuracy, Precision, Recall, and F1-Score."""
+    def evaluate(self, X: np.ndarray, Y: np.ndarray) -> Dict[str, Any]:
+        """Evaluate binary synthetic labels; scores are not clinical probabilities."""
         _, preds_prob = self.forward(X)
-        preds = (preds_prob >= 0.5).astype(int).flatten()
-        y_true = Y.flatten()
-
-        acc = float(np.mean(preds == y_true))
-        tp = np.sum((preds == 1) & (y_true == 1))
-        fp = np.sum((preds == 1) & (y_true == 0))
-        fn = np.sum((preds == 0) & (y_true == 1))
-
-        precision = float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
-        recall = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
-        f1 = float(2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-
-        return {
-            "accuracy": acc,
-            "precision": precision,
-            "recall": recall,
-            "f1_score": f1
-        }
+        return binary_classification_metrics(Y, preds_prob)
 
     def apply_update(self, aggregated_update: Dict[str, np.ndarray]):
         """Updates global weights by adding aggregated gradient updates."""
+        self._validate_weights(aggregated_update)
         for k in self.weights:
             self.weights[k] += aggregated_update[k]
+
+    def _validate_weights(self, weights: Dict[str, np.ndarray]):
+        if weights.keys() != self.weights.keys() or any(
+            np.shape(weights[k]) != self.weights[k].shape or not np.all(np.isfinite(weights[k]))
+            for k in self.weights
+        ):
+            raise ValueError("Model weights must match the finite parameter schema")
+
+    def set_weights(self, weights: Dict[str, np.ndarray], reset_optimizer: bool = True):
+        """Synchronize to a global snapshot without stale local momentum."""
+        self._validate_weights(weights)
+        self.weights = {k: np.array(v, dtype=float, copy=True) for k, v in weights.items()}
+        if reset_optimizer:
+            self.velocities = {k: np.zeros_like(v) for k, v in self.weights.items()}

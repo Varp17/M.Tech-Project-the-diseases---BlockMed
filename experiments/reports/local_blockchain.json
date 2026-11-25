@@ -1,0 +1,41 @@
+{
+  "checked_at": "2026-11-19T18:20:43.894947+00:00",
+  "status": {
+    "configured": true,
+    "connected": true,
+    "network_type": "local_development",
+    "real_funds": false,
+    "clinical_use_validated": false,
+    "hospital_identity_verified": false,
+    "signing_enabled": false,
+    "chain_id": 31337,
+    "address": "0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab",
+    "runtime_code_sha256": "05916042f783fe483aaf5dac3b586d3037ef35be5c03de515368a3946ad11f14",
+    "current_round": 1,
+    "latest_verified_round": 0,
+    "reason": null,
+    "limitations": "Actual local EVM connection; validator scores are assertions and do not prove model validity."
+  },
+  "checkpoint": {
+    "exists": true,
+    "round": 1,
+    "state_hash": "0x6e41721e84381e0d69dbd3f6dc975344de544b4e644cb84a9a6442b128b5b36a",
+    "artifact_uri": "sha256:6e41721e84381e0d69dbd3f6dc975344de544b4e644cb84a9a6442b128b5b36a",
+    "timestamp": 1795112440,
+    "asserted_median_accuracy_bps": 0,
+    "status": "CANDIDATE",
+    "parent_verified_round": 0,
+    "chain_id": 31337,
+    "contract": "0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab",
+    "network_type": "local_development",
+    "clinical_use_validated": false
+  },
+  "contract_evm_tests_passed": 4,
+  "no_real_funds": true,
+  "no_clinical_validation": true,
+  "limitations": [
+    "Local development chain only; deterministic accounts must never hold real funds.",
+    "The anchored checkpoint is a synthetic research model hash, not patient data.",
+    "Candidate hash anchoring does not certify model performance or hospital identity."
+  ]
+}

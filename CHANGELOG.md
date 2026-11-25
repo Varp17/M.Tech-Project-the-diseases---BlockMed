@@ -4,6 +4,54 @@ All notable changes, optimizations, security hardening, and bug fixes for the Se
 
 ---
 
+## [2.4.0] - 2026-11-19
+
+- Enabled local account authentication, role enforcement, CSRF/origin controls,
+  password rotation and server-attributed annotation review by default.
+- Added permissioned local-EVM registry tests, deployment/anchor scripts and a
+  verified read-only RPC adapter; no remote deployment or real funds.
+- Added bounded read-only FHIR R4 access and offline research bundle export.
+- Trained and evaluated a deduplicated public pediatric image baseline, with
+  explicit research scope, source-case leakage audit and recorded limitations.
+- Added genuine model-gradient Grad-CAM, account/security/integration UI, and
+  authenticated desktop/mobile end-to-end verification.
+- Validation: 149 Python tests, 14 Node frontend tests and four EVM tests pass.
+  See `docs/15_Operational_Integrations_and_Image_Benchmark.md`.
+
+## [2.3.0] - 2026-11-17
+
+### Research integrity and recoverability
+- Replaced unsupported uploaded-image diagnoses and fabricated Grad-CAM with
+  explicit abstention. Synthetic predictions, cases, clusters and telemetry
+  disclose their provenance; removed clinical/compliance claims.
+- Separated training, reference, acceptance-validation and monitoring data.
+  Added reproducible multi-seed synthetic experiments and discrimination,
+  calibration, support and uncertainty metrics.
+- Removed forced post-aggregation corruption and predetermined rollback claims.
+  Simulated penalties require measured client-attribution evidence.
+- Persisted immutable, hash-verified model snapshots and run state atomically.
+  Restart resumes a certified run; reset preserves prior run artifacts.
+- Fixed daemon stop/restart overlap, API input/context checks, bounded image
+  uploads, and CPU-heavy image inspection outside the async event loop.
+
+### Annotation data and interface
+- Added transactional SQLite annotation review, history, optimistic revisions,
+  pseudonymous patient/site IDs, image fingerprints and reviewed export.
+  Reviewed split reservations survive edits/deletion; duplicate image references
+  and conflicting patient identities are rejected.
+- Added evaluation of externally generated image scores tied to reference
+  revisions/hashes, with complete cohort checks and patient-cluster intervals.
+- Fixed stale predictions, mismatched selected samples, overlapping polling,
+  unsupported controls, action errors, navigation and modal focus handling.
+- Lab extraction preserves comparators and explicit units without inferring
+  disease; unsupported PDF extraction is reported clearly.
+- Launcher binds locally, rebuilds current frontend source, and verifies the
+  identity of the child API process before declaring readiness.
+
+Implementation evidence and remaining model requirements are in
+`docs/13_Engineering_Audit_and_Research_Plan.md`. Earlier entries describe the
+prototype's historical behavior and do not establish clinical validation.
+
 ## [2.2.0] - 2026-11-01
 
 ### Multi-Modal Document & Biomarker Pipeline (Phase 3 Extension)

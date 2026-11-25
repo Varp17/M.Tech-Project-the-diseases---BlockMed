@@ -28,12 +28,12 @@ class UnsupervisedPhenotypeEngine:
         Runs vectorized K-Means clustering to discover latent disease phenotypes.
         Returns cluster assignments, centroids, and inertia (within-cluster sum of squares).
         """
-        np.random.seed(self.seed)
+        rng = np.random.RandomState(self.seed)
         n_samples, n_features = X.shape
         k = min(self.n_clusters, n_samples)
 
         # Initialize centroids randomly from sample points
-        random_indices = np.random.choice(n_samples, k, replace=False)
+        random_indices = rng.choice(n_samples, k, replace=False)
         self.centroids = X[random_indices].copy()
 
         for iteration in range(self.max_iter):
@@ -65,14 +65,16 @@ class UnsupervisedPhenotypeEngine:
         # Cluster metadata
         cluster_counts = {j: int(np.sum(labels == j)) for j in range(k)}
         phenotype_names = {
-            0: "Phenotype A: Low-Risk Well-Differentiated (Tubular / Fibroadenoma)",
-            1: "Phenotype B: Intermediate Atypia (Borderline Epithelial Proliferation)",
-            2: "Phenotype C: High-Grade Pleomorphic (Invasive Ductal Carcinoma)",
-            3: "Phenotype D: Heterogeneous Staining / Scanner Variance Cohort"
+            0: "Synthetic cluster A (uninterpreted)",
+            1: "Synthetic cluster B (uninterpreted)",
+            2: "Synthetic cluster C (uninterpreted)",
+            3: "Synthetic cluster D (uninterpreted)"
         }
 
         return {
             "n_clusters": k,
+            "clinical_use": False,
+            "interpretation": "Cluster IDs are arbitrary; no clinical phenotype has been validated.",
             "inertia": round(inertia, 2),
             "cluster_distributions": cluster_counts,
             "phenotype_catalog": [

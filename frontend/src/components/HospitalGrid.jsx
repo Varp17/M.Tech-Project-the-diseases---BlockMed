@@ -14,7 +14,7 @@ export default function HospitalGrid({
       <div className="section-header">
         <div className="section-title">
           <Network size={18} color="var(--google-blue)" />
-          <span>Consortium Hospital Nodes ({filteredHospitals.length} of 10 Displayed)</span>
+          <span>Simulated centers ({filteredHospitals.length} shown)</span>
         </div>
         {/* Hospital Status Filter Chips */}
         <div style={{ display: 'flex', gap: '4px' }}>
@@ -109,7 +109,7 @@ export default function HospitalGrid({
                   <div className="hospital-meta">
                     <span>Role: {h.role}</span>
                     <span className="font-mono" style={{ fontWeight: 600, color: h.is_quarantined ? 'var(--google-amber-text)' : 'var(--google-blue)' }}>
-                      {h.staked_eth} ETH Staked
+                      {h.staked_eth} simulated ETH
                     </span>
                   </div>
                 </div>

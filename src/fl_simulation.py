@@ -1,20 +1,19 @@
-"""
-End-to-End Self-Healing Federated Learning Simulation Engine
-Simulates multi-hospital oncology FL under adversarial poisoning attacks,
-comparing:
-1. Standard FedAvg (No defense)
-2. Proactive FLTrust (No rollback recovery)
-3. Proposed Gen-4 Framework: FLTrust + Multi-Validator Rollback & Quarantine
-"""
+"""Reproducible synthetic FL comparisons with disjoint evaluation splits.
 
+Attackers modify only their submitted updates. The server never damages a
+candidate to force a rollback. This is a local numerical simulation, not a
+clinical benchmark or a deployed blockchain system.
+"""
+from tempfile import TemporaryDirectory
+from typing import Any, Dict, List
 import numpy as np
-from typing import Dict, List, Tuple
 from src.dataset import OncologyHospitalDataset
 from src.models import NumPyOncologyClassifier
 from src.client import HospitalClientNode
-from src.defenses import FLTrustAggregator, DynamicSlashingCalculator
+from src.defenses import FLTrustAggregator
 from src.validator import DecentralizedValidatorCommittee
 from src.checkpoint import CheckpointManager
+
 
 def run_federated_simulation(
     num_rounds: int = 15,
@@ -22,140 +21,101 @@ def run_federated_simulation(
     byzantine_ratio: float = 0.3,
     attack_type: str = "sign_flip",
     attack_start_round: int = 6,
-    defense_mode: str = "proposed",  # 'fedavg', 'fltrust_only', 'proposed'
-    seed: int = 42
-) -> Dict[str, List[float]]:
-    """
-    Executes a complete federated learning simulation across multi-center oncology nodes.
-    Returns: Dict of metrics per round (accuracy, f1_score, slashed_stake, rollbacks).
-    """
-    print(f"\n================================================================================")
-    print(f"RUNNING FL SIMULATION: Mode={defense_mode.upper()} | Attack={attack_type} | Byzantine={int(byzantine_ratio*100)}%")
-    print(f"================================================================================")
+    defense_mode: str = "proposed",
+    seed: int = 42,
+    warm_start_epochs: int = 30,
+) -> Dict[str, Any]:
+    """Compare synthetic optimization under a declared attack and defense.
 
-    np.random.seed(seed)
+    All modes share the same reference-only warm start. Committee acceptance
+    uses hospital validation draws, while reported metrics use an independent
+    400-example monitoring draw. That draw must not be used to tune parameters.
+    """
+    if num_rounds < 1 or num_hospitals < 1 or not 0 <= byzantine_ratio <= 1 or attack_start_round < 1:
+        raise ValueError("Invalid simulation sizes, Byzantine ratio or attack start round")
+    if warm_start_epochs < 0:
+        raise ValueError("warm_start_epochs must be non-negative")
+    if defense_mode not in {"fedavg", "fltrust_only", "proposed"}:
+        raise ValueError("Unknown defense mode")
+    if attack_type not in {"sign_flip", "label_flip", "noise", "neurotoxin"}:
+        raise ValueError("Unknown attack type")
     dataset = OncologyHospitalDataset(num_hospitals=num_hospitals, samples_per_hospital=200, seed=seed)
     root_X, root_Y = dataset.get_server_root_data()
-
+    evaluation_X, evaluation_Y = dataset.get_server_evaluation_data()
     num_malicious = int(num_hospitals * byzantine_ratio)
     clients: List[HospitalClientNode] = []
-
-    for i in range(num_hospitals):
-        x_tr, y_tr = dataset.get_hospital_data(i)
-        is_mal = (i < num_malicious)
-        client = HospitalClientNode(
-            hospital_id=i,
-            X_train=x_tr,
-            Y_train=y_tr,
-            is_malicious=is_mal,
-            attack_type=attack_type if is_mal else None
-        )
-        clients.append(client)
-
-    # Server Global Model
+    for hospital in range(num_hospitals):
+        X, Y = dataset.get_hospital_data(hospital)
+        clients.append(HospitalClientNode(hospital, X, Y, is_malicious=hospital < num_malicious,
+                                          attack_type=attack_type if hospital < num_malicious else None, seed=seed))
     global_model = NumPyOncologyClassifier(seed=seed)
+    if warm_start_epochs:
+        global_model.train_epoch(root_X, root_Y, epochs=warm_start_epochs)
     server_root_model = NumPyOncologyClassifier(seed=seed)
-
-    # Validators (Centers 6, 7, 8, 9 act as rotating committee)
-    val_datasets = {i: dataset.get_hospital_data(i) for i in range(num_hospitals - 4, num_hospitals)}
-    validator_committee = DecentralizedValidatorCommittee(val_datasets, rollback_threshold=0.07)
-    checkpoint_mgr = CheckpointManager(checkpoint_dir="./checkpoints_sim")
+    validators = {i: dataset.get_hospital_validation_data(i) for i in range(max(0, num_hospitals - 4), num_hospitals)}
+    committee = DecentralizedValidatorCommittee(validators, rollback_threshold=0.07)
+    baseline, _, _ = committee.evaluate_candidate(global_model.weights)
+    committee.check_rollback_trigger(baseline)
     fltrust = FLTrustAggregator()
-    slasher = DynamicSlashingCalculator()
-
-    # Metrics history
     history = {
-        "round": [],
-        "accuracy": [],
-        "f1_score": [],
-        "loss": [],
-        "rollbacks_executed": [],
-        "cumulative_slashed_stake": []
+        "round": [], "accuracy": [], "f1_score": [], "loss": [], "rollbacks_executed": [],
+        "cumulative_slashed_stake": [], "evaluation_metrics": [], "validator_accuracy": [],
+        "data_source": "synthetic_gaussian_features", "clinical_use": False,
+        "configuration": {"seed": seed, "num_hospitals": num_hospitals, "byzantine_ratio": byzantine_ratio,
+                          "attack_type": attack_type, "attack_start_round": attack_start_round,
+                          "defense_mode": defense_mode, "warm_start_epochs": warm_start_epochs},
+        "split_provenance": {"hospital_train_each": 200, "hospital_validation_each": 80,
+                             "server_reference_train": 80, "independent_monitor": len(evaluation_Y),
+                             "validation_used_for_acceptance": True, "monitor_used_for_training": False},
+        "attribution_policy": "A rejected aggregate does not identify a guilty client. No oracle-based slashing is performed.",
     }
-
-    cumulative_slashed = 0.0
-
-    # Save initial genesis checkpoint
-    genesis_cp = checkpoint_mgr.save_checkpoint(0, global_model.weights, {"mode": "genesis"})
-    checkpoint_mgr.certify_checkpoint(genesis_cp.state_hash)
-
-    for r in range(1, num_rounds + 1):
-        # 1. Distribute current global weights to all hospitals
-        for c in clients:
-            c.sync_global_weights(global_model.weights)
-
-        # 2. Local Training
-        client_updates = []
-        for c in clients:
-            # Enable attack starting at specified round
-            if c.is_malicious:
-                c.attack_type = attack_type if r >= attack_start_round else None
-            u = c.train_round(epochs=3, batch_size=32)
-            client_updates.append(u)
-
-        # 3. Aggregation depending on defense mode
-        rollback_occurred = 0
-
-        if defense_mode == "fedavg":
-            # Simple average
-            aggregated_update = {k: np.zeros_like(v) for k, v in global_model.weights.items()}
-            for u in client_updates:
-                for k in aggregated_update:
-                    aggregated_update[k] += u[k] / len(client_updates)
-            global_model.apply_update(aggregated_update)
-
-        elif defense_mode == "fltrust_only":
-            # Proactive FLTrust only (no rollback)
-            server_root_model.weights = {k: v.copy() for k, v in global_model.weights.items()}
-            g0 = server_root_model.train_epoch(root_X, root_Y, epochs=2, batch_size=32)
-            aggregated_update, trust_scores = fltrust.aggregate(client_updates, g0)
-            global_model.apply_update(aggregated_update)
-
-        elif defense_mode == "proposed":
-            # Proposed: FLTrust + State Machine Checkpoint + Committee Consensus Rollback
-            server_root_model.weights = {k: v.copy() for k, v in global_model.weights.items()}
-            g0 = server_root_model.train_epoch(root_X, root_Y, epochs=2, batch_size=32)
-            aggregated_update, trust_scores = fltrust.aggregate(client_updates, g0)
-
-            # Apply candidate update
-            candidate_weights = {k: global_model.weights[k] + aggregated_update[k] for k in global_model.weights}
-
-            # Validator Committee Evaluation
-            med_acc, med_f1, med_loss = validator_committee.evaluate_candidate(candidate_weights)
-            should_rollback, reason = validator_committee.check_rollback_trigger(med_acc)
-
-            if should_rollback:
-                print(f"  [!] ROUND {r:02d}: STATE ROLLBACK TRIGGERED! Reason: {reason}")
-                clean_cp = checkpoint_mgr.rollback_to_latest_verified()
-                if clean_cp:
-                    global_model.weights = {k: v.copy() for k, v in clean_cp.state_dict.items()}
-                    print(f"      Successfully reverted to Certified Checkpoint Round {clean_cp.round_num}")
-                rollback_occurred = 1
-
-                # Slashing & Quarantine
-                for idx, c in enumerate(clients):
-                    if c.is_malicious:
-                        c.penalize_stake(penalty=40.0, quarantine_duration=3)
-                        cumulative_slashed += 40.0
-                        print(f"      Hospital {c.hospital_id} slashed 40.0 stake & quarantined for 3 rounds.")
+    # Each run has a fresh lineage and cannot reuse checkpoints from a previous
+    # defense/seed or mutate the running application's checkpoint directory.
+    with TemporaryDirectory(prefix="blockmed-benchmark-") as checkpoint_directory:
+        checkpoints = CheckpointManager(checkpoint_dir=checkpoint_directory)
+        genesis = checkpoints.save_checkpoint(0, global_model.weights, {"mode": "synthetic_genesis"})
+        checkpoints.certify_checkpoint(genesis.state_hash)
+        for round_number in range(1, num_rounds + 1):
+            updates = []
+            active_clients = []
+            for client in clients:
+                client.sync_global_weights(global_model.weights)
+                if client.quarantine_rounds > 0:
+                    client.quarantine_rounds -= 1
+                    continue
+                if client.is_malicious:
+                    client.attack_type = attack_type if round_number >= attack_start_round else None
+                updates.append(client.train_round(epochs=3, batch_size=32))
+                active_clients.append(client)
+            if defense_mode == "fedavg":
+                total_samples = sum(len(client.Y_train) for client in active_clients)
+                aggregate = {key: sum(update[key] * len(client.Y_train) / total_samples
+                                      for update, client in zip(updates, active_clients))
+                             for key in global_model.weights}
             else:
-                # Accept candidate update and create verified checkpoint
-                global_model.weights = candidate_weights
-                cp = checkpoint_mgr.save_checkpoint(r, global_model.weights, {"acc": med_acc})
-                checkpoint_mgr.certify_checkpoint(cp.state_hash)
-
-        # Evaluate performance on root/global test set
-        eval_metrics = global_model.evaluate(root_X, root_Y)
-        acc = eval_metrics["accuracy"]
-        f1 = eval_metrics["f1_score"]
-
-        history["round"].append(r)
-        history["accuracy"].append(acc)
-        history["f1_score"].append(f1)
-        history["rollbacks_executed"].append(rollback_occurred)
-        history["cumulative_slashed_stake"].append(cumulative_slashed)
-
-        status_flag = "[ROLLED BACK]" if rollback_occurred else "[ACCEPTED]"
-        print(f"Round {r:02d} | Accuracy: {acc*100:.2f}% | F1: {f1:.3f} | Slashed: {cumulative_slashed:.1f} {status_flag}")
-
+                server_root_model.set_weights(global_model.weights)
+                reference = server_root_model.train_epoch(root_X, root_Y, epochs=2, batch_size=32)
+                aggregate, trust_scores = fltrust.aggregate(updates, reference)
+            candidate = {key: value + aggregate[key] for key, value in global_model.weights.items()}
+            median_accuracy, _, _ = committee.evaluate_candidate(candidate)
+            rollback = False
+            if defense_mode == "proposed":
+                rollback, reason = committee.check_rollback_trigger(median_accuracy)
+            if rollback:
+                clean = checkpoints.rollback_to_latest_verified()
+                global_model.set_weights(clean.state_dict)
+            else:
+                global_model.set_weights(candidate)
+                if defense_mode == "proposed":
+                    record = checkpoints.save_checkpoint(round_number, global_model.weights, {"validation_accuracy": median_accuracy})
+                    checkpoints.certify_checkpoint(record.state_hash)
+            metrics = global_model.evaluate(evaluation_X, evaluation_Y)
+            history["round"].append(round_number)
+            history["accuracy"].append(metrics["accuracy"])
+            history["f1_score"].append(metrics["f1_score"])
+            history["loss"].append(metrics["log_loss"])
+            history["rollbacks_executed"].append(int(rollback))
+            history["cumulative_slashed_stake"].append(0.0)
+            history["evaluation_metrics"].append(metrics)
+            history["validator_accuracy"].append(median_accuracy)
     return history

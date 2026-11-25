@@ -7,11 +7,11 @@ echo Starting Self-Healing Federated Oncology Platform
 echo ================================================================================
 
 if exist ".venv\Scripts\python.exe" (
-    ".venv\Scripts\python.exe" start.py
+    ".venv\Scripts\python.exe" start.py %*
 ) else if exist "venv\Scripts\python.exe" (
-    "venv\Scripts\python.exe" start.py
+    "venv\Scripts\python.exe" start.py %*
 ) else (
-    python start.py
+    python start.py %*
 )
 
 pause

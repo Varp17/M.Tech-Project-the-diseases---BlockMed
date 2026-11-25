@@ -11,26 +11,22 @@ Tests:
 """
 
 import re
+import os
 import socket
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from src.server import app
 
-BASE_URL = "http://127.0.0.1:8000"
+# External mutation is explicit opt-in, never inferred from an occupied port.
+BASE_URL = os.environ.get("BLOCKMED_LIVE_TEST_URL")
 
-def is_live_server_running(host="127.0.0.1", port=8000) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=0.3):
-            return True
-    except (OSError, ConnectionRefusedError):
-        return False
 
 def get_client(timeout=15.0):
-    if is_live_server_running():
+    if BASE_URL:
         return httpx.Client(base_url=BASE_URL, timeout=timeout)
-    else:
-        return TestClient(app)
+    return TestClient(app)
+
 
 def test_live_frontend_serving():
     client = get_client(timeout=10.0)
@@ -70,17 +66,14 @@ def test_live_simulation_and_rollback_flow():
     })
     assert res_attack.status_code == 200
     data_a = res_attack.json()
-    assert data_a["rollback_executed"] is True
-    assert data_a["latest_event"]["type"] == "ROLLBACK"
-    assert data_a["cumulative_slashed_eth"] == 120.0
-    assert len(data_a["quarantined_hospitals"]) == 3
+    assert data_a["mode"] == "research_simulation"
+    assert 0 <= data_a["candidate_validation_accuracy"] <= 1
+    assert data_a["latest_event"]["type"] == ("ROLLBACK" if data_a["rollback_executed"] else "CERTIFIED")
 
     # Verify hospital list reflects quarantined status
     hospitals = client.get("/api/hospitals").json()["hospitals"]
     quarantined = [h for h in hospitals if h["is_quarantined"]]
-    assert len(quarantined) == 3
-    quar_ids = [h["id"] for h in quarantined]
-    assert quar_ids == [0, 1, 2]
+    assert {h["id"] for h in quarantined} == set(data_a["quarantined_hospitals"])
 
 def test_live_multi_modal_clinical_inference():
     client = get_client()
@@ -107,9 +100,10 @@ def test_live_multi_modal_clinical_inference():
         assert "clinical_recommendation" in pred
         assert "student_study_notes" in pred
         assert len(pred["similar_historical_cases"]) >= 1
-        assert pred["grad_cam_heatmap_b64"].startswith("data:image/png;base64,")
+        assert pred["grad_cam_heatmap_b64"] is None
+        assert pred["clinical_use"] is False
 
-    assert {"oncology", "pulmonary", "dermatology", "cardiometabolic"}.issubset(modalities_tested)
+    assert {"oncology", "pulmonary", "dermatology"}.issubset(modalities_tested)
 
 def test_live_daemon_controls():
     client = get_client()
@@ -148,7 +142,9 @@ def test_live_predict_image_upload():
     assert res_data["modality"] == "oncology"
     assert "prediction" in res_data
     assert "confidence_percent" in res_data
-    assert res_data["grad_cam_heatmap_b64"].startswith("data:image/png;base64,")
+    assert res_data["grad_cam_heatmap_b64"] is None
+    assert res_data["abstained"] is True
+    assert res_data["confidence_percent"] is None
     assert res_data["image_metadata"]["exif_scrubbed"] is True
     assert len(res_data["features"]) == 64
 
@@ -161,8 +157,8 @@ def test_live_crm_patients_and_network_topology():
     crm_data = r_crm.json()
     assert crm_data["total"] >= 4
     for pt in crm_data["patients"]:
-        assert "@abdm" in pt["abha_id"]
-        assert pt["consent_artifact"]["status"] == "ACTIVE_GRANTED"
+        assert pt["abha_id"] == "NOT_CONNECTED"
+        assert pt["consent_artifact"]["status"] == "SIMULATED_ONLY"
 
     # Test network topology
     r_topo = client.get("/api/network/topology")

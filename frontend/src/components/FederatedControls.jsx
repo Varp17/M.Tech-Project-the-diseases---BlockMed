@@ -10,6 +10,7 @@ import {
 
 export default function FederatedControls({
   loadingStep,
+  busy,
   handleSimStep,
   selectedAttackType,
   setSelectedAttackType,
@@ -17,7 +18,9 @@ export default function FederatedControls({
   daemonLoading,
   handleToggleDaemon,
   lastEvent,
-  activeTab
+  activeTab,
+  canSimulate,
+  canAdminister
 }) {
   return (
     <>
@@ -30,13 +33,14 @@ export default function FederatedControls({
           <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
             Step rounds with honest trust bootstrapping, or select and inject Byzantine poisoning attacks to evaluate autonomous state rollback.
           </p>
+          {!canSimulate && <p className="permission-note">Your role can view training telemetry. A researcher or administrator is required to run simulation rounds.</p>}
         </div>
 
         <div className="sim-actions">
           <button
             id="btn-step-honest"
             className="btn btn-primary"
-            disabled={loadingStep}
+            disabled={busy || !canSimulate}
             onClick={() => handleSimStep(false)}
             aria-label="Step 1 honest round"
           >
@@ -51,17 +55,16 @@ export default function FederatedControls({
               onChange={(e) => setSelectedAttackType(e.target.value)}
               title="Select Byzantine attack vector"
               aria-label="Select Byzantine attack vector"
+              disabled={busy || !canSimulate}
             >
               <option value="stealth_evasion">Stealth Evasion Attack (Targeted Noise)</option>
               <option value="sign_flip">Sign-Flip Gradient Poisoning</option>
-              <option value="label_flip">Label Flipping Attack (Malignant ↔ Benign)</option>
-              <option value="scaling_attack">Weight Scaling Backdoor Attack</option>
             </select>
 
             <button
               id="btn-step-attack"
               className="btn btn-danger"
-              disabled={loadingStep}
+              disabled={busy || !canSimulate}
               onClick={() => handleSimStep(true)}
               aria-label="Inject Byzantine attack"
             >
@@ -70,7 +73,7 @@ export default function FederatedControls({
             </button>
           </div>
 
-          <button
+          {canAdminister && <button
             id="btn-toggle-daemon"
             className="btn"
             style={{
@@ -78,7 +81,7 @@ export default function FederatedControls({
               background: status?.daemon?.daemon_active ? 'var(--google-red-light)' : 'var(--google-green-light)',
               color: status?.daemon?.daemon_active ? 'var(--google-red-text)' : 'var(--google-green-text)'
             }}
-            disabled={daemonLoading}
+            disabled={busy}
             onClick={handleToggleDaemon}
             title="Automated 24/7 continuous federated learning daemon"
             aria-label="Toggle continuous background daemon"
@@ -91,7 +94,7 @@ export default function FederatedControls({
                 ? `24/7 Daemon ACTIVE (Cycle #${status.daemon.total_cycles_completed})`
                 : 'Start 24/7 Auto-Train Daemon'}
             </span>
-          </button>
+          </button>}
         </div>
       </section>
 
@@ -113,7 +116,7 @@ export default function FederatedControls({
             <strong>
               {lastEvent.rollback_executed
                 ? '⚠️ [AUTONOMOUS STATE ROLLBACK EXECUTED]'
-                : '✅ [EPOCH CERTIFIED ON-CHAIN]'}
+                : '✅ [SIMULATION ROUND ACCEPTED]'}
             </strong>{' '}
             <span>
               {lastEvent.latest_event?.text ||
@@ -122,7 +125,7 @@ export default function FederatedControls({
           </div>
           {lastEvent.rollback_executed && (
             <span style={{ fontWeight: 700, fontSize: '0.8rem', background: 'var(--google-red)', color: '#fff', padding: '3px 10px', borderRadius: '12px' }}>
-              -{lastEvent.cumulative_slashed_eth || 120} ETH Slashed
+              Cumulative penalty: {lastEvent.cumulative_slashed_eth ?? 'Unavailable'} simulated ETH
             </span>
           )}
         </div>
@@ -159,12 +162,12 @@ export default function FederatedControls({
                   {status.backprop_telemetry.average_gradient_l2_norm}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                  Healthy gradient flow (L2 bounded)
+                  Measured L2 norm of submitted updates
                 </div>
               </div>
 
               <div style={{ padding: '14px 16px', background: 'var(--bg-page)', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Backprop Steps / Epoch</div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Total client steps this round</div>
                 <div className="font-mono" style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--google-amber)', marginTop: '4px' }}>
                   {status.backprop_telemetry.backprop_steps} Steps
                 </div>
@@ -175,11 +178,11 @@ export default function FederatedControls({
 
               <div style={{ padding: '14px 16px', background: 'var(--bg-page)', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Convergence Stability</div>
-                <div className="font-mono" style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--google-green)', marginTop: '4px' }}>
-                  STABLE
+                <div className="font-mono" style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-secondary)', marginTop: '4px' }}>
+                  {status.backprop_telemetry.convergence_stability || 'Not measured'}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                  EMA delta &lt; 0.07 threshold
+                  Validation decisions use synthetic reference data
                 </div>
               </div>
             </div>

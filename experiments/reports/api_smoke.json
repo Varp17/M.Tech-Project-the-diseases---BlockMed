@@ -1,0 +1,40 @@
+{
+  "generated_at": "2026-11-17T05:05:35.235989+00:00",
+  "python": "3.14.5",
+  "base_url": "http://127.0.0.1:8765",
+  "server_mode": "research_simulation",
+  "image_dimensions": [
+    512,
+    512
+  ],
+  "results": {
+    "status": {
+      "requests": 40,
+      "concurrency": 8,
+      "milliseconds": {
+        "p50": 34.27,
+        "p95": 66.32,
+        "maximum": 82.14
+      }
+    },
+    "synthetic_prediction": {
+      "requests": 40,
+      "concurrency": 8,
+      "milliseconds": {
+        "p50": 57.53,
+        "p95": 82.57,
+        "maximum": 118.38
+      }
+    },
+    "image_inspection_abstention": {
+      "requests": 10,
+      "concurrency": 8,
+      "milliseconds": {
+        "p50": 164.44,
+        "p95": 176.78,
+        "maximum": 180.06
+      }
+    }
+  },
+  "limitations": "Single-machine loopback smoke benchmark, no production or clinical performance claim. Request timings exclude semaphore queue time. Real image inference is unavailable."
+}

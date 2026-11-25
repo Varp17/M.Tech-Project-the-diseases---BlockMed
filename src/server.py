@@ -8,20 +8,37 @@ import os
 import sys
 import numpy as np
 import threading
+import hashlib
+import io
+import json
+import re
+import uuid
+from copy import deepcopy
+from functools import wraps
+from pathlib import Path
+from contextlib import asynccontextmanager
+from PIL import Image, UnidentifiedImageError
+from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI, HTTPException, Body, UploadFile, File, Form
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict, Any, List, Optional, Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, ValidationError
 
 sys.path.insert(0, os.path.abspath("."))
 
 from src.models import NumPyOncologyClassifier
 from src.dataset import OncologyHospitalDataset
 from src.inference import ClinicalCopilotEngine
-from src.checkpoint import CheckpointManager
-from src.defenses import FLTrustAggregator, DynamicSlashingCalculator
+from src.image_engine import ConfiguredResearchImageEngine
+from src.request_limits import RequestBodyLimitMiddleware
+from src.checkpoint import CheckpointManager, atomic_json_write
+from src.annotations import router as annotations_router
+from src.auth import AuthenticationMiddleware, auth_enabled, cors_origins, router as auth_router
+from src.fhir_client import router as fhir_router
+from src.blockchain_client import router as blockchain_router
+from src.defenses import FLTrustAggregator
 from src.validator import DecentralizedValidatorCommittee
 from src.unsupervised import UnsupervisedPhenotypeEngine
 from src.continuous_trainer import ContinuousTrainingDaemon
@@ -30,7 +47,7 @@ from src.document_classifier import DocumentClassifierEngine
 
 # ── Pydantic Request Validation Models ───────────────────────────────────────
 class PredictRequest(BaseModel):
-    features: List[float] = Field(..., description="64-dimensional clinical embedding vector")
+    features: List[float] = Field(..., description="64-dimensional synthetic research vector; absolute values at most 1e6")
     modality: str = Field(default="oncology", description="Clinical modality")
     disease: Optional[str] = Field(default=None, description="Specific disease key")
 
@@ -40,15 +57,15 @@ class PredictRequest(BaseModel):
         if len(v) != 64:
             raise ValueError(f"Feature vector must have exactly 64 dimensions (received {len(v)})")
         for idx, val in enumerate(v):
-            if val is None or np.isnan(val) or np.isinf(val):
-                raise ValueError(f"Feature at index {idx} must be a finite number (got {val})")
+            if val is None or not np.isfinite(val) or abs(val) > 1e6:
+                raise ValueError(f"Feature at index {idx} must be finite with absolute value at most 1e6 (got {val})")
         return v
 
 class LabReportParseRequest(BaseModel):
     text: str = Field(..., min_length=3, max_length=50000, description="Raw OCR or text content of lab report")
 
 class SimulationStepRequest(BaseModel):
-    inject_attack: bool = Field(default=False, description="Whether to inject Byzantine poisoning attack")
+    inject_attack: bool = Field(default=False, strict=True, description="Whether to inject Byzantine poisoning attack")
     attack_type: Literal["stealth_evasion", "sign_flip"] = Field(
         default="stealth_evasion",
         description="Byzantine attack vector"
@@ -63,7 +80,7 @@ class DaemonStartRequest(BaseModel):
     )
 
 class SimilarCasesRequest(BaseModel):
-    features: List[float] = Field(..., description="64-dimensional clinical embedding vector")
+    features: List[float] = Field(..., description="64-dimensional synthetic research vector; absolute values at most 1e6")
     modality: str = Field(default="oncology", description="Clinical modality")
     disease: Optional[str] = Field(default=None, description="Specific disease key")
     top_k: int = Field(default=3, ge=1, le=10, description="Number of nearest historical cases to return")
@@ -74,43 +91,113 @@ class SimilarCasesRequest(BaseModel):
         if len(v) != 64:
             raise ValueError(f"Feature vector must have exactly 64 dimensions (received {len(v)})")
         for idx, val in enumerate(v):
-            if val is None or np.isnan(val) or np.isinf(val):
-                raise ValueError(f"Feature at index {idx} must be a finite number (got {val})")
+            if val is None or not np.isfinite(val) or abs(val) > 1e6:
+                raise ValueError(f"Feature at index {idx} must be finite with absolute value at most 1e6 (got {val})")
         return v
 
-class LabReportParseRequest(BaseModel):
-    text: str = Field(..., min_length=3, max_length=50000, description="Raw OCR or text content of lab report")
+@asynccontextmanager
+async def lifespan(application):
+    yield
+    if trainer_daemon:
+        await run_in_threadpool(trainer_daemon.stop)
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title="Self-Healing Blockchain Federated Oncology Platform",
-    description="Clinical Decision Support System & Decentralized Governance Engine",
+    description="Synthetic federated-learning research simulator; not validated for clinical decisions",
     version="2.0.0"
 )
 
 # Secure CORS: Support all local hostnames and dev ports safely with credentials
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+    allow_origins=cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+app.add_middleware(RequestBodyLimitMiddleware)
+app.add_middleware(AuthenticationMiddleware)
+app.include_router(auth_router)
+
+
+@app.get("/api/health")
+def get_liveness():
+    """Public process identity for local launcher readiness; no research data."""
+    return {"status": "OPERATIONAL", "process_id": os.getpid(),
+            "startup_id": os.environ.get("BLOCKMED_STARTUP_ID"), "authentication_enabled": auth_enabled()}
+
 # Thread-safe synchronization lock for model weight mutations & simulation rounds
-simulation_lock = threading.Lock()
+simulation_lock = threading.RLock()
+
+
+def synchronized(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with simulation_lock:
+            return deepcopy(function(*args, **kwargs))
+    return wrapped
+
+
+CHECKPOINT_ROOT = Path(os.environ.get("BLOCKMED_CHECKPOINT_DIR", str(Path(__file__).resolve().parents[1] / "checkpoints_live" / "durable")))
+
+
+def open_checkpoint_store(new_run=False):
+    pointer = CHECKPOINT_ROOT / "active_run.json"
+    if pointer.exists() and not new_run:
+        run_id = json.loads(pointer.read_text(encoding="utf-8"))["run_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            raise ValueError("Invalid checkpoint run identifier")
+    else:
+        run_id = uuid.uuid4().hex
+    return CheckpointManager(str(CHECKPOINT_ROOT / run_id))
+
+
+def activate_checkpoint_store(manager):
+    atomic_json_write(CHECKPOINT_ROOT / "active_run.json", {"run_id": Path(manager.checkpoint_dir).name})
+
+
+def warmup_model(model):
+    """Select the bootstrap checkpoint using only committee validation loss."""
+    best_weights, best_loss, best_round, stale_rounds = None, float("inf"), 0, 0
+    for communication_round in range(1, 41):
+        updates = []
+        for hospital_id in range(10):
+            local = NumPyOncologyClassifier(seed=42 + hospital_id)
+            local.set_weights(model.weights)
+            X_h, Y_h = dataset.get_hospital_data(hospital_id)
+            updates.append(local.train_epoch(X_h, Y_h, epochs=2, batch_size=32))
+        model.apply_update({key: np.mean([update[key] for update in updates], axis=0) for key in model.weights})
+        validation_loss = float(np.mean([model.compute_loss(model.forward(X_v)[1], Y_v) for X_v, Y_v in val_datasets.values()]))
+        if validation_loss < best_loss:
+            best_weights = {key: value.copy() for key, value in model.weights.items()}
+            best_loss, best_round, stale_rounds = validation_loss, communication_round, 0
+        else:
+            stale_rounds += 1
+        if communication_round >= 8 and stale_rounds >= 8:
+            break
+    model.set_weights(best_weights)
+    return {"selected_round": best_round, "validation_log_loss": best_loss,
+            "max_rounds": 40, "executed_rounds": communication_round, "patience": 8,
+            "selection_scope": "hospital_validation_sites_6_9", "training_data": "hospital_training_split_only",
+            "test_used_for_selection": False, "aggregation": "FedAvg"}
+
 
 # ── Global State Initialization ───────────────────────────────────────────────
 dataset = OncologyHospitalDataset(num_hospitals=10, samples_per_hospital=200, seed=42)
 root_X, root_Y = dataset.get_server_root_data()
+eval_X, eval_Y = dataset.get_server_evaluation_data()
 
 global_model = NumPyOncologyClassifier(seed=42)
 server_root_model = NumPyOncologyClassifier(seed=42)
-checkpoint_mgr = CheckpointManager(checkpoint_dir="./checkpoints_live")
+checkpoint_mgr = open_checkpoint_store()
 copilot = ClinicalCopilotEngine(global_model)
+research_image_engine = ConfiguredResearchImageEngine.from_environment()
 fltrust = FLTrustAggregator()
-slasher = DynamicSlashingCalculator()
 
-val_datasets = {i: dataset.get_hospital_data(i) for i in range(6, 10)}
+val_datasets = {i: dataset.get_hospital_validation_data(i) for i in range(6, 10)}
 validator_committee = DecentralizedValidatorCommittee(val_datasets, rollback_threshold=0.07)
 
 # Unsupervised Disease Phenotype Clustering (Latent Subtype Discovery)
@@ -118,15 +205,16 @@ unsupervised_engine = UnsupervisedPhenotypeEngine(n_clusters=4, seed=42)
 all_patient_features = np.vstack([dataset.get_hospital_data(i)[0] for i in range(10)])
 unsupervised_summary = unsupervised_engine.fit_kmeans(all_patient_features)
 
-# Warm up consensus model across hospital consortium nodes (~95% accuracy)
-for _ in range(8):
-    for h_id in range(10):
-        X_h, Y_h = dataset.get_hospital_data(h_id)
-        delta = global_model.train_epoch(X_h, Y_h, epochs=2, batch_size=32)
-        global_model.apply_update({k: v * 0.1 for k, v in delta.items()})
-
-genesis_cp = checkpoint_mgr.save_checkpoint(0, global_model.weights, {"mode": "genesis"})
-checkpoint_mgr.certify_checkpoint(genesis_cp.state_hash)
+# Restore one durable runtime/model pair before choosing weights.
+restored_state = checkpoint_mgr.load_runtime_state(restore_checkpoint_pointer=True)
+restored_checkpoint = checkpoint_mgr.rollback_to_latest_verified()
+if restored_checkpoint is None:
+    bootstrap_metadata = warmup_model(global_model)
+    genesis_cp = checkpoint_mgr.save_checkpoint(0, global_model.weights, {"mode": "synthetic_genesis", "bootstrap": bootstrap_metadata})
+    checkpoint_mgr.certify_checkpoint(genesis_cp.state_hash)
+else:
+    global_model.set_weights(restored_checkpoint.state_dict)
+    genesis_cp = restored_checkpoint
 
 # Seed validator committee with certified genesis baseline
 med_acc, _, _ = validator_committee.evaluate_candidate(global_model.weights)
@@ -138,53 +226,69 @@ trainer_daemon: ContinuousTrainingDaemon = None
 
 # Simulation state
 sim_state = {
-    "current_round": 1,
+    "current_round": genesis_cp.round_num + 1,
     "total_hospitals": 10,
     "active_hospitals": 10,
     "byzantine_nodes": [0, 1, 2],  # Centers 0, 1, 2 are compromised
     "attack_type": "sign_flip",
     "attack_active": False,
-    "latest_accuracy": float(global_model.evaluate(root_X, root_Y)["accuracy"]),
-    "latest_f1": float(global_model.evaluate(root_X, root_Y)["f1_score"]),
+    "latest_accuracy": round(float(global_model.evaluate(eval_X, eval_Y)["accuracy"]) * 100, 2),
+    "latest_f1": float(global_model.evaluate(eval_X, eval_Y)["f1_score"]),
     "cumulative_slashed_eth": 0.0,
     "quarantined_hospitals": [],
+    "quarantine_until": {},
     "recent_events": [
-        {"round": 0, "type": "GENESIS", "text": "Genesis checkpoint certified on-chain: " + genesis_cp.state_hash[:16]}
+        {"round": genesis_cp.round_num, "type": "RESTORED" if restored_checkpoint else "GENESIS", "text": "Local synthetic checkpoint verified: " + genesis_cp.state_hash[:16]}
     ],
-    "backprop_telemetry": {
-        "round": 0,
-        "global_loss": 0.4281,
-        "average_loss_reduction_percent": 18.4,
-        "average_gradient_l2_norm": 0.0412,
-        "optimization_quality_index": 98.4,
-        "backprop_steps": 120,
-        "hospital_backprops": []
-    }
+    "backprop_telemetry": None,
+    "bootstrap": checkpoint_mgr.history[checkpoint_mgr.get_lineage(genesis_cp.state_hash)[-1]].metadata.get("bootstrap")
 }
+if restored_state:
+    sim_state.update(restored_state)
+    validator_committee.ema_acc = sim_state.pop("validator_ema", validator_committee.ema_acc)
+    validator_committee.metric_history = sim_state.pop("validator_metric_history", validator_committee.metric_history)
+
+
+def persist_runtime():
+    checkpoint_mgr.save_runtime_state({**sim_state, "validator_ema": validator_committee.ema_acc,
+                                       "validator_metric_history": validator_committee.metric_history})
+
+
+persist_runtime()
+activate_checkpoint_store(checkpoint_mgr)
+
 
 # ── API Endpoints ─────────────────────────────────────────────────────────────
 
 @app.get("/api/status")
+@synchronized
 def get_system_status() -> Dict[str, Any]:
-    eval_m = global_model.evaluate(root_X, root_Y)
-    sim_state["latest_accuracy"] = round(float(eval_m["accuracy"]) * 100, 2)
-    sim_state["latest_f1"] = round(float(eval_m["f1_score"]), 3)
+    evaluation = global_model.evaluate(eval_X, eval_Y)
+    active_checkpoint = checkpoint_mgr.rollback_to_latest_verified()
     return {
-        "status": "OPERATIONAL",
-        "system_title": "Self-Healing Blockchain-Orchestrated Federated Oncology",
+        "model_state_hash": active_checkpoint.state_hash, "model_round": active_checkpoint.round_num,
+        "status": "OPERATIONAL", "process_id": os.getpid(), "startup_id": os.environ.get("BLOCKMED_STARTUP_ID"),
+        "mode": "research_simulation", "data_source": "synthetic",
+        "clinical_use_validated": False, "blockchain_connected": False,
+        "blockchain_connection_scope": "Synthetic rounds are not automatically anchored; check /api/blockchain/status for the optional local adapter",
+        "image_model": research_image_engine.status(), "bootstrap": sim_state.get("bootstrap"),
+        "authentication_enabled": auth_enabled(), "checkpoint_persistence": "local_atomic_files",
+        "evaluation_scope": "held_out_synthetic_test", "evaluation_samples": len(eval_Y),
+        "evaluation": evaluation, "checkpoint_recovery_errors": len(checkpoint_mgr.recovery_errors),
+        "system_title": "BlockMed Synthetic Federated Learning Research",
         "current_round": sim_state["current_round"],
-        "diagnostic_accuracy_percent": sim_state["latest_accuracy"],
-        "f1_score": sim_state["latest_f1"],
-        "total_hospitals": sim_state["total_hospitals"],
-        "active_hospitals": sim_state["active_hospitals"],
+        "diagnostic_accuracy_percent": round(float(evaluation["accuracy"]) * 100, 2),
+        "f1_score": round(float(evaluation["f1_score"]), 3),
+        "precision": evaluation["precision"], "recall": evaluation["recall"],
+        "total_hospitals": sim_state["total_hospitals"], "active_hospitals": sim_state["active_hospitals"],
         "quarantined_count": len(sim_state["quarantined_hospitals"]),
         "cumulative_slashed_stake_eth": sim_state["cumulative_slashed_eth"],
         "attack_mode": sim_state["attack_type"] if sim_state["attack_active"] else "None (Honest Epoch)",
         "latest_certified_hash": checkpoint_mgr.latest_verified_hash[:18] + "...",
-        "recent_events": sim_state["recent_events"][-8:],
-        "backprop_telemetry": sim_state.get("backprop_telemetry"),
+        "recent_events": sim_state["recent_events"][-8:], "backprop_telemetry": sim_state.get("backprop_telemetry"),
         "daemon": trainer_daemon.get_status() if trainer_daemon else {"daemon_active": False}
     }
+
 
 @app.get("/api/diseases")
 def get_finalized_diseases() -> Dict[str, Any]:
@@ -200,25 +304,25 @@ def get_finalized_diseases() -> Dict[str, Any]:
 @app.get("/api/samples")
 def get_preset_samples() -> Dict[str, Any]:
     """Returns curated multi-modal clinical benchmark profiles across Indian priority disease modalities."""
-    np.random.seed(101)
+    rng = np.random.RandomState(101)
     true_hyp = dataset.true_hyperplane
 
     # 1. Breast Oncology Vectors
-    benign_breast = np.random.randn(64) * 0.6 - 0.55 * true_hyp
-    malignant_breast = np.random.randn(64) * 0.6 + 0.65 * true_hyp
-    borderline_breast = np.random.randn(64) * 0.4 + 0.12 * true_hyp
+    benign_breast = rng.randn(64) * 0.6 - 0.55 * true_hyp
+    malignant_breast = rng.randn(64) * 0.6 + 0.65 * true_hyp
+    borderline_breast = rng.randn(64) * 0.4 + 0.12 * true_hyp
 
     # 2. Pulmonary Tuberculosis Vectors (CXR)
-    pulmonary_tb = np.random.randn(64) * 0.5 + 0.70 * true_hyp
-    pulmonary_miliary_tb = np.random.randn(64) * 0.5 + 0.60 * true_hyp
+    pulmonary_tb = rng.randn(64) * 0.5 + 0.70 * true_hyp
+    pulmonary_miliary_tb = rng.randn(64) * 0.5 + 0.60 * true_hyp
 
     # 3. Bacterial Lobar Pneumonia Vectors (CXR)
-    pulmonary_pneumonia = np.random.randn(64) * 0.5 + 0.50 * true_hyp
-    pulmonary_normal = np.random.randn(64) * 0.6 - 0.60 * true_hyp
+    pulmonary_pneumonia = rng.randn(64) * 0.5 + 0.50 * true_hyp
+    pulmonary_normal = rng.randn(64) * 0.6 - 0.60 * true_hyp
 
     # 4. Cutaneous Melanoma Vectors (Dermoscopy)
-    dermal_melanoma = np.random.randn(64) * 0.5 + 0.75 * true_hyp
-    dermal_benign_nevus = np.random.randn(64) * 0.5 - 0.50 * true_hyp
+    dermal_melanoma = rng.randn(64) * 0.5 + 0.75 * true_hyp
+    dermal_benign_nevus = rng.randn(64) * 0.5 - 0.50 * true_hyp
 
     return {
         "samples": [
@@ -297,63 +401,98 @@ def get_preset_samples() -> Dict[str, Any]:
         ]
     }
 
-@app.post("/api/predict")
-def predict_biopsy(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    """Accepts feature vector, clinical modality, and optional disease key, runs diagnostic inference, and returns Grad-CAM heatmap."""
-    try:
-        req = PredictRequest.model_validate(payload)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Validation error: {e}")
+MODALITY_DISEASES = {"oncology": {"breast_cancer"}, "pulmonary": {"tuberculosis", "pneumonia"}, "dermatology": {"melanoma"}}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 16_000_000
 
-    feat_arr = np.array(req.features, dtype=np.float32)
-    report = copilot.predict_biopsy_features(feat_arr, modality=req.modality, disease=req.disease)
-    is_positive = (report["prediction"] in [
-        "MALIGNANT", "PATHOLOGICAL INFILTRATE DETECTED", "HIGH-RISK LESION", "CRITICAL METABOLIC RISK",
-        "PULMONARY TUBERCULOSIS DETECTED", "BACTERIAL LOBAR CONSOLIDATION", "CUTANEOUS MALIGNANT MELANOMA", "CRITICAL DIABETIC FOOT ULCER"
-    ])
-    heatmap_data = copilot.generate_synthetic_heatmap(feat_arr, is_positive, modality=req.modality, disease=req.disease)
-    report["grad_cam_heatmap_b64"] = heatmap_data
+
+def validate_context(modality, disease):
+    if modality not in MODALITY_DISEASES:
+        raise HTTPException(status_code=400, detail="Unsupported modality")
+    if disease is not None and disease not in MODALITY_DISEASES[modality]:
+        raise HTTPException(status_code=400, detail="Disease does not match the selected modality")
+
+
+async def read_upload(file):
+    try:
+        if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File exceeds the 10 MiB upload limit")
+        chunks, size = [], 0
+        while chunk := await file.read(65536):
+            size += len(chunk)
+            if size > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="File exceeds the 10 MiB upload limit")
+            chunks.append(chunk)
+        if not size:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        return b"".join(chunks)
+    finally:
+        await file.close()
+
+
+def validate_image(content):
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            if image.format not in {"JPEG", "PNG", "WEBP"}:
+                raise HTTPException(status_code=415, detail="Supported image formats: JPEG, PNG, WebP")
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="Image exceeds the 16 megapixel limit")
+            image.verify()
+    except Image.DecompressionBombError:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed the decode limit")
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise HTTPException(status_code=400, detail="File is not a decodable image")
+
+
+@app.post("/api/predict")
+@synchronized
+def predict_biopsy(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        request = PredictRequest.model_validate(payload)
+    except ValidationError as error:
+        raise HTTPException(status_code=400, detail=f"Validation error: {error}")
+    validate_context(request.modality, request.disease)
+    features = np.array(request.features, dtype=np.float32)
+    report = copilot.predict_biopsy_features(features, modality=request.modality, disease=request.disease)
+    report["grad_cam_heatmap_b64"] = None
+    active_checkpoint = checkpoint_mgr.rollback_to_latest_verified()
+    report["model_state_hash"] = active_checkpoint.state_hash
+    report["model_round"] = active_checkpoint.round_num
+    report.setdefault("provenance", {}).update({"model_state_hash": active_checkpoint.state_hash,
+                                               "model_round": active_checkpoint.round_num})
     return report
+
 
 @app.post("/api/predict-image")
-async def predict_uploaded_image(
-    file: UploadFile = File(...),
-    modality: str = Form("oncology"),
-    disease: str = Form(None)
-) -> Dict[str, Any]:
-    """
-    Accepts a manually uploaded clinical photograph, slide microscopy photo, or X-ray file.
-    1. Strips EXIF metadata for DISHA / HIPAA compliance.
-    2. Extracts a standardized 64-dimensional clinical embedding vector.
-    3. Runs global consensus inference.
-    4. Generates a Grad-CAM attention heatmap blended directly onto the user's uploaded photo.
-    5. Retrieves top matching historical cases from Indian tertiary cancer registries.
-    """
-    if file.content_type and not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Uploaded file must be a valid image (JPEG, PNG, WebP)")
+async def predict_uploaded_image(file: UploadFile = File(...), modality: str = Form("oncology"),
+                                 disease: Optional[str] = Form(None)) -> Dict[str, Any]:
+    validate_context(modality, disease)
+    content = await read_upload(file)
 
-    image_bytes = await file.read()
-    if len(image_bytes) == 0:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    def analyze():
+        validate_image(content)
+        try:
+            report = copilot.predict_image_bytes(content, modality=modality, disease=disease)
+        except (UnidentifiedImageError, OSError, ValueError):
+            raise HTTPException(status_code=400, detail="Could not decode the uploaded image")
+        report.setdefault("image_metadata", {})["sha256"] = hashlib.sha256(content).hexdigest()
+        return research_image_engine.apply(content, report, modality=modality, disease=disease)
 
-    feat_arr, overlay_b64, metadata = copilot.extract_features_from_image(image_bytes, modality=modality)
-    report = copilot.predict_biopsy_features(feat_arr, modality=modality, disease=disease)
-    report["grad_cam_heatmap_b64"] = overlay_b64
-    report["image_metadata"] = metadata
-    report["features"] = feat_arr.tolist()
-    return report
+    return await run_in_threadpool(analyze)
+
 
 @app.post("/api/similar-cases")
+@synchronized
 def get_similar_cases(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """
-    Retrieves the top-k nearest confirmed historical clinical cases matching
-    a 64-dimensional patient embedding vector using cosine distance and outcome indexing.
+    Retrieves the nearest fictional research examples using cosine similarity.
     """
     try:
         req = SimilarCasesRequest.model_validate(payload)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Validation error: {e}")
 
+    validate_context(req.modality, req.disease)
     feat_arr = np.array(req.features, dtype=np.float32)
     similar_cases = copilot.find_similar_cases(
         feat_arr,
@@ -371,42 +510,31 @@ def get_similar_cases(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 
 @app.post("/api/classify-document-type")
 async def classify_uploaded_document(file: UploadFile = File(...)) -> Dict[str, Any]:
-    """
-    Identifies the clinical document or imaging modality:
-      - Type A: Lab Diagnostic Report / PDF
-      - Type B: Radiographic Scan (Chest X-Ray / CT)
-      - Type C: Microscopic Histopathology / Biopsy Whole Slide Staining
-      - Type D: Clinical External Photography (Wound, Bandage, Blood Clot, Rash)
-    """
-    content = await file.read()
-    if len(content) == 0:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    filename, content_type = file.filename or "", file.content_type or ""
+    content = await read_upload(file)
+    if content.startswith(b"%PDF") or "pdf" in content_type or filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="PDF text extraction is unavailable; upload UTF-8 report text")
 
-    filename = file.filename or ""
-    content_type = file.content_type or ""
+    def classify():
+        if "text" in content_type or filename.lower().endswith(".txt"):
+            try:
+                text = content.decode("utf-8")
+            except UnicodeDecodeError:
+                raise HTTPException(status_code=400, detail="Report text must use UTF-8 encoding")
+            if not 3 <= len(text) <= 50000:
+                raise HTTPException(status_code=400, detail="Report text must contain 3 to 50000 characters")
+            result = DocumentClassifierEngine.parse_lab_report_text(text)
+        else:
+            validate_image(content)
+            try:
+                result = DocumentClassifierEngine.classify_image_bytes(content, filename=filename)
+            except (UnidentifiedImageError, OSError, ValueError):
+                raise HTTPException(status_code=400, detail="Could not decode the uploaded image")
+        return {"success": True, "filename": filename, "classification": result,
+                "sha256": hashlib.sha256(content).hexdigest()}
 
-    if "pdf" in content_type or filename.lower().endswith(".pdf") or "text" in content_type or filename.lower().endswith(".txt"):
-        try:
-            text_str = content.decode("utf-8", errors="ignore")
-        except Exception:
-            text_str = ""
-        parsed = DocumentClassifierEngine.parse_lab_report_text(text_str)
-        return {
-            "success": True,
-            "filename": filename,
-            "classification": parsed
-        }
+    return await run_in_threadpool(classify)
 
-    # Otherwise process as image
-    try:
-        classification = DocumentClassifierEngine.classify_image_bytes(content, filename=filename)
-        return {
-            "success": True,
-            "filename": filename,
-            "classification": classification
-        }
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse document/image: {e}")
 
 @app.post("/api/parse-lab-report")
 def parse_lab_report_endpoint(payload: LabReportParseRequest) -> Dict[str, Any]:
@@ -418,30 +546,25 @@ def parse_lab_report_endpoint(payload: LabReportParseRequest) -> Dict[str, Any]:
     }
 
 @app.post("/api/simulate-step")
-def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
-    """
-    Executes a single communication round of Federated Learning.
-    Allows testing:
-      - Normal honest federated learning
-      - Injected Byzantine Stealth Evasion Poisoning (Triggers Tier-2 Autonomous State Rollback & Slashing)
-      - Injected Sign-Flipping Attack (Proactively neutralized by Tier-1 FLTrust filter)
-    """
+def execute_simulation_step(payload: SimulationStepRequest = Body(default=SimulationStepRequest())) -> Dict[str, Any]:
+    """Measure a real aggregation round on synthetic data; attacks do not force a rollback."""
     if isinstance(payload, dict):
-        inject_attack = payload.get("inject_attack", False)
-        attack_type = payload.get("attack_type", "stealth_evasion")
-    elif isinstance(payload, SimulationStepRequest):
-        inject_attack = payload.inject_attack
-        attack_type = payload.attack_type
-    else:
-        inject_attack = False
-        attack_type = "stealth_evasion"
+        try:
+            payload = SimulationStepRequest.model_validate(payload)
+        except ValidationError as error:
+            raise HTTPException(status_code=400, detail=f"Invalid simulation request: {error}")
+    inject_attack, attack_type = payload.inject_attack, payload.attack_type
 
     with simulation_lock:
         sim_state["attack_active"] = inject_attack
         sim_state["attack_type"] = attack_type if inject_attack else "None (Honest Epoch)"
         r = sim_state["current_round"]
+        cooldowns = sim_state.setdefault("quarantine_until", {})
+        sim_state["quarantined_hospitals"] = [hospital_id for hospital_id in sim_state["quarantined_hospitals"]
+                                                if cooldowns.get(str(hospital_id), r) > r]
 
         # 1. Server reference update for trust bootstrapping
+        server_root_model.set_weights(global_model.weights)
         g0 = server_root_model.train_epoch(root_X, root_Y, epochs=2, batch_size=32)
 
         # 2. Hospital local training with backpropagation metrics
@@ -450,6 +573,7 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
         total_loss_red = 0.0
         total_grad_norm = 0.0
         active_hosp_count = 0
+        participant_ids = []
 
         stealth_attacker = StealthEvasionPoisoningAttack(alignment_factor=0.6, poison_intensity=2.2)
 
@@ -470,6 +594,7 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
                 else:
                     delta = {k: -2.0 * v for k, v in delta.items()}  # Sign-flipping attack
 
+            participant_ids.append(h_id)
             client_updates.append(delta)
             hospital_backprops.append({
                 "hospital_id": h_id,
@@ -477,7 +602,8 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
                 "loss_initial": metrics["loss_initial"],
                 "loss_final": metrics["loss_final"],
                 "loss_reduction_percent": metrics["loss_reduction_percent"],
-                "gradient_l2_norm": metrics["gradient_l2_norm"]
+                "gradient_l2_norm": metrics["gradient_l2_norm"],
+                "backprop_steps": metrics["backprop_steps"]
             })
             total_loss_red += metrics["loss_reduction_percent"]
             total_grad_norm += metrics["gradient_l2_norm"]
@@ -491,13 +617,9 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
 
         candidate_weights = {k: global_model.weights[k] + aggregated_update[k] for k in global_model.weights}
 
-        # If attack injected, corrupt candidate weights to simulate evasion penetration
-        if inject_attack:
-            candidate_weights["W2"] = -candidate_weights["W2"]
-            candidate_weights["b2"] = candidate_weights["b2"] - 1.5
-
         # 4. Committee Evaluation on independent validation sets
         med_acc, med_f1, med_loss = validator_committee.evaluate_candidate(candidate_weights)
+        baseline_accuracy = validator_committee.ema_acc
         should_rollback, reason = validator_committee.check_rollback_trigger(med_acc)
 
         event_record = {}
@@ -505,18 +627,37 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
             # Revert to last certified checkpoint
             clean_cp = checkpoint_mgr.rollback_to_latest_verified()
             if clean_cp:
-                global_model.weights = {k: v.copy() for k, v in clean_cp.state_dict.items()}
+                global_model.set_weights(clean_cp.state_dict)
 
-            # Slash offending hospitals and quarantine for 3 rounds
-            for b_id in sim_state["byzantine_nodes"]:
-                if b_id not in sim_state["quarantined_hospitals"]:
-                    sim_state["quarantined_hospitals"].append(b_id)
-            sim_state["cumulative_slashed_eth"] += 120.0  # 40 ETH per Byzantine center
+            if clean_cp is None:
+                raise HTTPException(status_code=503, detail="No verified checkpoint is available for rollback")
+            offending = []
+            for index, (hospital_id, update) in enumerate(zip(participant_ids, client_updates)):
+                individual = {key: global_model.weights[key] + update[key] for key in global_model.weights}
+                individual_acc, _, _ = validator_committee.evaluate_candidate(individual)
+                # Non-IID local updates can look poor in isolation. Attribute a
+                # simulated penalty only if removing that update measurably
+                # rescues the actual aggregated candidate as well.
+                remaining = [item for position, item in enumerate(client_updates) if position != index]
+                if not remaining:
+                    continue
+                alternate_update, _ = fltrust.aggregate(remaining, g0)
+                alternate = {key: global_model.weights[key] + alternate_update[key] for key in global_model.weights}
+                alternate_acc, _, _ = validator_committee.evaluate_candidate(alternate)
+                individually_harmful = individual_acc < validator_committee.absolute_floor or (baseline_accuracy is not None and baseline_accuracy - individual_acc > validator_committee.rollback_threshold)
+                if individually_harmful and alternate_acc - med_acc > validator_committee.rollback_threshold:
+                    offending.append(hospital_id)
+            newly_quarantined = [hospital_id for hospital_id in offending if hospital_id not in sim_state["quarantined_hospitals"]]
+            sim_state["quarantined_hospitals"].extend(newly_quarantined)
+            for hospital_id in newly_quarantined:
+                cooldowns[str(hospital_id)] = r + 4
+            penalty = 40.0 * len(newly_quarantined)
+            sim_state["cumulative_slashed_eth"] += penalty
 
             event_record = {
                 "round": r,
                 "type": "ROLLBACK",
-                "text": f"Round {r}: [AUTONOMOUS STATE ROLLBACK EXECUTED] {reason}. Reverted to Round {clean_cp.round_num}. Slashed 120 ETH."
+                "text": f"Round {r}: [AUTONOMOUS STATE ROLLBACK EXECUTED] {reason}. Reverted to Round {clean_cp.round_num}. Simulated penalty {penalty:.0f} units; implicated nodes: {offending}."
             }
         else:
             # Commit checkpoint
@@ -524,21 +665,17 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
             cp = checkpoint_mgr.save_checkpoint(r, global_model.weights, {"acc": med_acc})
             checkpoint_mgr.certify_checkpoint(cp.state_hash)
 
-            # Release quarantined hospitals after cooldown
-            if not inject_attack and sim_state["quarantined_hospitals"]:
-                sim_state["quarantined_hospitals"].pop(0)
-
             event_record = {
                 "round": r,
                 "type": "CERTIFIED",
-                "text": f"Round {r}: Checkpoint Certified on-chain (SHA-256: {cp.state_hash[:12]}..., Acc: {med_acc*100:.1f}%)"
+                "text": f"Round {r}: Local synthetic checkpoint verified (SHA-256: {cp.state_hash[:12]}..., Acc: {med_acc*100:.1f}%)"
             }
 
         sim_state["recent_events"].append(event_record)
         sim_state["current_round"] += 1
         sim_state["active_hospitals"] = sim_state["total_hospitals"] - len(sim_state["quarantined_hospitals"])
 
-        eval_m = global_model.evaluate(root_X, root_Y)
+        eval_m = global_model.evaluate(eval_X, eval_Y)
         sim_state["latest_accuracy"] = round(float(eval_m["accuracy"]) * 100, 2)
         sim_state["latest_f1"] = round(float(eval_m["f1_score"]), 3)
 
@@ -550,19 +687,22 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
             "global_loss": root_loss,
             "average_loss_reduction_percent": avg_loss_red,
             "average_gradient_l2_norm": avg_grad_norm,
-            "optimization_quality_index": min(99.4, round(91.0 + avg_loss_red * 0.42, 1)),
-            "backprop_steps": active_hosp_count * 2 * (200 // 32),
+            "optimization_quality_index": None,
+            "backprop_steps": sum(item["backprop_steps"] for item in hospital_backprops),
             "hospital_backprops": hospital_backprops
         }
         sim_state["backprop_telemetry"] = telemetry
+        persist_runtime()
 
         return {
+            "mode": "research_simulation", "candidate_validation_accuracy": med_acc,
+            "trust_scores": [{"hospital_id": h, "score": float(score)} for h, score in zip(participant_ids, trust_scores)],
             "round_completed": r,
             "rollback_executed": should_rollback,
             "reason": reason,
             "current_accuracy": sim_state["latest_accuracy"],
             "current_f1": sim_state["latest_f1"],
-            "quarantined_hospitals": sim_state["quarantined_hospitals"],
+            "quarantined_hospitals": list(sim_state["quarantined_hospitals"]),
             "cumulative_slashed_eth": sim_state["cumulative_slashed_eth"],
             "latest_event": event_record,
             "backprop_telemetry": telemetry
@@ -570,7 +710,7 @@ def execute_simulation_step(payload: Any = Body(default={})) -> Dict[str, Any]:
 
 # Bind 24/7 Continuous Training Daemon
 trainer_daemon = ContinuousTrainingDaemon(
-    step_callback=lambda attack: execute_simulation_step({"inject_attack": attack}),
+    step_callback=lambda attack: execute_simulation_step(SimulationStepRequest(inject_attack=attack)),
     interval_seconds=1800  # 30 minutes
 )
 
@@ -580,18 +720,12 @@ def get_unsupervised_clusters() -> Dict[str, Any]:
     return unsupervised_summary
 
 @app.post("/api/daemon/start")
-def start_continuous_learning_daemon(payload: Any = Body(default={})) -> Dict[str, Any]:
+def start_continuous_learning_daemon(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
     """Starts the 24/7 background learning daemon with custom interval (default 30 mins / 1800s, min 5s, max 86400s)."""
     try:
-        if isinstance(payload, dict):
-            req = DaemonStartRequest.model_validate(payload)
-        elif isinstance(payload, DaemonStartRequest):
-            req = payload
-        else:
-            req = DaemonStartRequest()
-        interval = req.interval_seconds
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid interval configuration: {e}")
+        interval = DaemonStartRequest.model_validate(payload).interval_seconds
+    except ValidationError as error:
+        raise HTTPException(status_code=400, detail=f"Invalid interval configuration: {error}")
     return trainer_daemon.start(interval_seconds=interval)
 
 @app.post("/api/daemon/stop")
@@ -606,46 +740,41 @@ def get_continuous_daemon_status() -> Dict[str, Any]:
 
 @app.post("/api/reset")
 def reset_simulation() -> Dict[str, Any]:
-    """Resets the simulation to Round 1 genesis state."""
+    """Begin a fresh synthetic experiment, retaining earlier run files for audit."""
     global global_model, server_root_model, checkpoint_mgr, sim_state, validator_committee
-    
+    stopped = trainer_daemon.stop()
+    if stopped["status"] == "STOPPING":
+        raise HTTPException(status_code=409, detail="Training is finishing; reset again after it stops")
     with simulation_lock:
-        global_model = NumPyOncologyClassifier(seed=42)
+        model = NumPyOncologyClassifier(seed=42)
+        bootstrap_metadata = warmup_model(model)
+        manager = open_checkpoint_store(new_run=True)
+        committee = DecentralizedValidatorCommittee(val_datasets, rollback_threshold=0.07)
+        checkpoint = manager.save_checkpoint(0, model.weights, {"mode": "synthetic_genesis", "bootstrap": bootstrap_metadata})
+        manager.certify_checkpoint(checkpoint.state_hash)
+        median_accuracy, _, _ = committee.evaluate_candidate(model.weights)
+        committee.check_rollback_trigger(median_accuracy)
+        evaluation = model.evaluate(eval_X, eval_Y)
+        state = {
+            "current_round": 1, "total_hospitals": 10, "active_hospitals": 10,
+            "byzantine_nodes": [0, 1, 2], "attack_type": "sign_flip", "attack_active": False,
+            "latest_accuracy": round(float(evaluation["accuracy"]) * 100, 2),
+            "latest_f1": round(float(evaluation["f1_score"]), 3),
+            "cumulative_slashed_eth": 0.0, "quarantined_hospitals": [], "quarantine_until": {},
+            "recent_events": [{"round": 0, "type": "GENESIS", "text": "Fresh local synthetic experiment: " + checkpoint.state_hash[:16]}],
+            "backprop_telemetry": None, "bootstrap": bootstrap_metadata}
+        manager.save_runtime_state({**state, "validator_ema": committee.ema_acc,
+                                    "validator_metric_history": committee.metric_history})
+        # Switch the active pointer only after all new run files are durable.
+        activate_checkpoint_store(manager)
+        global_model, checkpoint_mgr, validator_committee, sim_state = model, manager, committee, state
         server_root_model = NumPyOncologyClassifier(seed=42)
-        checkpoint_mgr = CheckpointManager(checkpoint_dir="./checkpoints_live")
-        validator_committee = DecentralizedValidatorCommittee(val_datasets, rollback_threshold=0.07)
-        
-        for _ in range(8):
-            for h_id in range(10):
-                X_h, Y_h = dataset.get_hospital_data(h_id)
-                delta = global_model.train_epoch(X_h, Y_h, epochs=2, batch_size=32)
-                global_model.apply_update({k: v * 0.1 for k, v in delta.items()})
-            
-        genesis_cp = checkpoint_mgr.save_checkpoint(0, global_model.weights, {"mode": "genesis"})
-        checkpoint_mgr.certify_checkpoint(genesis_cp.state_hash)
+        copilot.model = global_model
+        return {"success": True, "message": "Started a new synthetic experiment.", "state": deepcopy(sim_state)}
 
-        med_acc, _, _ = validator_committee.evaluate_candidate(global_model.weights)
-        validator_committee.check_rollback_trigger(med_acc)
-
-        eval_m = global_model.evaluate(root_X, root_Y)
-        sim_state = {
-            "current_round": 1,
-            "total_hospitals": 10,
-            "active_hospitals": 10,
-            "byzantine_nodes": [0, 1, 2],
-            "attack_type": "sign_flip",
-            "attack_active": False,
-            "latest_accuracy": round(float(eval_m["accuracy"]) * 100, 2),
-            "latest_f1": round(float(eval_m["f1_score"]), 3),
-            "cumulative_slashed_eth": 0.0,
-            "quarantined_hospitals": [],
-            "recent_events": [
-                {"round": 0, "type": "GENESIS", "text": "Genesis checkpoint certified on-chain: " + genesis_cp.state_hash[:16]}
-            ]
-        }
-        return {"success": True, "message": "Simulation reset to Round 1 Genesis state.", "state": sim_state}
 
 @app.get("/api/hospitals")
+@synchronized
 def get_hospitals_metadata() -> Dict[str, Any]:
     """Returns rich metadata and real-time state for all 10 consortium hospital centers."""
     scanners = [
@@ -673,13 +802,15 @@ def get_hospitals_metadata() -> Dict[str, Any]:
             "is_quarantined": is_quar,
             "status": "QUARANTINED" if is_quar else ("BYZANTINE (Compromised)" if is_byz and sim_state["attack_active"] else "ACTIVE & HONEST")
         })
-    return {"total": 10, "hospitals": hospitals}
+    return {"total": 10, "hospitals": hospitals, "simulated": True, "institution_affiliation_verified": False}
 
 @app.get("/api/audit-export")
+@synchronized
 def export_audit_log() -> Dict[str, Any]:
     """Exports full cryptographic blockchain audit trail for clinical thesis defense."""
     return {
-        "title": "Self-Healing Federated Oncology Platform Audit Dossier",
+        "title": "Local Synthetic Experiment Audit",
+        "mode": "research_simulation", "blockchain_connected": False,
         "timestamp": sim_state.get("current_round"),
         "total_rounds": sim_state["current_round"] - 1,
         "certified_checkpoints": checkpoint_mgr.verified_history,
@@ -690,102 +821,20 @@ def export_audit_log() -> Dict[str, Any]:
 
 @app.get("/api/crm/patients")
 def get_crm_patients() -> Dict[str, Any]:
-    """Returns clinical patient profiles with ABHA IDs, longitudinal EMR timelines, and DISHA consent artifacts."""
-    return {
-        "total": 4,
-        "patients": [
-            {
-                "id": "PT-IN-2026-881",
-                "abha_id": "91-4829-1092-4412@abdm",
-                "name": "Priya Sharma (De-identified)",
-                "age": 52,
-                "gender": "Female",
-                "hospital": "Tata Memorial Hospital, Mumbai",
-                "condition": "Invasive Ductal Carcinoma (Stage IIB)",
-                "consent_artifact": {
-                    "consent_id": "CONSENT-TMH-99201",
-                    "status": "ACTIVE_GRANTED",
-                    "purpose": "FEDERATED_ONCOLOGY_DIAGNOSTICS",
-                    "standards_compliance": ["DISHA", "ABDM M3", "HIPAA Safe Harbor"],
-                    "signature": "0x4f88e7b99c2a12...91b4",
-                    "valid_until": "2027-10-26"
-                },
-                "timeline": [
-                    {"date": "2026-08-14", "event": "Initial Core Needle Biopsy - TMH Mumbai", "type": "PATHOLOGY"},
-                    {"date": "2026-09-02", "event": "Federated AI Screening: Malignant Consensus (97.8% Conf)", "type": "AI_INFERENCE"},
-                    {"date": "2026-10-10", "event": "Partial Mastectomy & Sentinel Node Mapping", "type": "SURGICAL"}
-                ]
-            },
-            {
-                "id": "PT-IN-2026-724",
-                "abha_id": "91-3109-8821-9954@abdm",
-                "name": "Rajesh Verma (De-identified)",
-                "age": 47,
-                "gender": "Male",
-                "hospital": "AIIMS, New Delhi",
-                "condition": "Cavitary Pulmonary Tuberculosis",
-                "consent_artifact": {
-                    "consent_id": "CONSENT-AIIMS-11082",
-                    "status": "ACTIVE_GRANTED",
-                    "purpose": "FEDERATED_PULMONOLOGY_SCREENING",
-                    "standards_compliance": ["DISHA", "ABDM M3"],
-                    "signature": "0x77c918a204e...33f1",
-                    "valid_until": "2027-06-15"
-                },
-                "timeline": [
-                    {"date": "2026-07-21", "event": "Persistent Cough & Hemoptysis Triage", "type": "CLINICAL"},
-                    {"date": "2026-07-24", "event": "PA Chest Radiograph: Right Upper Lobe Infiltrate", "type": "RADIOLOGY"},
-                    {"date": "2026-08-01", "event": "Commenced 4-Drug Anti-Tubercular Therapy (ATT)", "type": "PHARMACY"}
-                ]
-            },
-            {
-                "id": "PT-IN-2026-905",
-                "abha_id": "91-8841-2290-7119@abdm",
-                "name": "Kavita Krishnan (De-identified)",
-                "age": 39,
-                "gender": "Female",
-                "hospital": "CMC, Vellore",
-                "condition": "Superficial Spreading Melanoma (Breslow 1.4mm)",
-                "consent_artifact": {
-                    "consent_id": "CONSENT-CMC-44129",
-                    "status": "ACTIVE_GRANTED",
-                    "purpose": "DERMATOLOGY_MULTI_CENTER_INFERENCE",
-                    "standards_compliance": ["DISHA", "ABDM M3"],
-                    "signature": "0x12a048de...e890",
-                    "valid_until": "2027-12-31"
-                },
-                "timeline": [
-                    {"date": "2026-09-18", "event": "Dermoscopy Photo Upload via Tele-Consultation", "type": "TELEHEALTH"},
-                    {"date": "2026-09-19", "event": "Edge Extractor: Asymmetry & Irregular Borders Detected", "type": "AI_INFERENCE"},
-                    {"date": "2026-10-05", "event": "Wide Local Excision with 1cm Margins - CMC Vellore", "type": "SURGICAL"}
-                ]
-            },
-            {
-                "id": "PT-IN-2026-612",
-                "abha_id": "91-6620-1994-3882@abdm",
-                "name": "Arun Kulkarni (De-identified)",
-                "age": 58,
-                "gender": "Male",
-                "hospital": "Ruby Hall Clinic, Pune",
-                "condition": "Type 2 Diabetic Foot Ulcer (Wagner Grade 2)",
-                "consent_artifact": {
-                    "consent_id": "CONSENT-RHC-88401",
-                    "status": "ACTIVE_GRANTED",
-                    "purpose": "CHRONIC_WOUND_MONITORING",
-                    "standards_compliance": ["DISHA", "ABDM M3"],
-                    "signature": "0x9812bc65...104a",
-                    "valid_until": "2027-08-30"
-                },
-                "timeline": [
-                    {"date": "2026-08-30", "event": "Neuropathic Plantar Ulcer Presentation", "type": "CLINICAL"},
-                    {"date": "2026-09-15", "event": "Clinical Photo Upload: Granulation Tissue Assessment", "type": "AI_INFERENCE"},
-                    {"date": "2026-10-12", "event": "Offloading Orthotic Footwear Prescribed", "type": "REHABILITATION"}
-                ]
-            }
-        ]
-    }
+    """Illustrative records only; no patient registry or identity gateway is connected."""
+    conditions = ["Breast research example", "Pulmonary research example", "Skin research example", "Follow-up research example"]
+    patients = [{"id": f"SYNTHETIC-{index + 1:03d}", "abha_id": "NOT_CONNECTED", "name": f"Synthetic patient {index + 1}",
+                 "age": 40 + index, "gender": "Unspecified", "hospital": f"Simulated site {index + 1}",
+                 "condition": condition, "synthetic": True,
+                 "consent_artifact": {"consent_id": f"EXAMPLE-{index + 1}", "status": "SIMULATED_ONLY",
+                                      "purpose": "RESEARCH_INTERFACE_EXAMPLE", "standards_compliance": []},
+                 "timeline": [{"date": "2026-01-01", "event": "Illustrative record created", "type": "EXAMPLE"}]}
+                for index, condition in enumerate(conditions)]
+    return {"total": len(patients), "patients": patients, "synthetic": True, "registry_connected": False}
+
 
 @app.get("/api/network/topology")
+@synchronized
 def get_network_topology() -> Dict[str, Any]:
     """Returns consortium network mesh topology, mTLS status, and RBAC matrix."""
     nodes = []
@@ -802,9 +851,9 @@ def get_network_topology() -> Dict[str, Any]:
             "hospital": loc,
             "ip_address": f"10.240.{i+1}.10",
             "latency_ms": 14 + (i * 3) % 22,
-            "mtls_status": "REVOKED / ISOLATED" if is_quar else "MUTUAL_TLS_VALID (X.509 RSA-2048)",
-            "cert_expiry": "2028-04-12",
-            "abha_gateway": "DISCONNECTED" if is_quar else "ONLINE_SECURE (ABDM Bridge)",
+            "mtls_status": "NOT_CONFIGURED",
+            "cert_expiry": None,
+            "abha_gateway": "NOT_CONNECTED",
             "role": "Validator Committee" if i >= 6 else "Federated Client Worker",
             "quarantined": is_quar
         })
@@ -819,25 +868,25 @@ def get_network_topology() -> Dict[str, Any]:
     
     return {
         "consortium_name": "Indian National Cancer Federated Learning Grid",
-        "active_mesh_protocol": "mTLS 1.3 Bidirectional Zero-Trust (gRPC/HTTP2)",
+        "active_mesh_protocol": "In-process simulation", "synthetic": True, "authentication_enabled": auth_enabled(), "mtls_enabled": False,
         "consensus_algorithm": "FLTrust Dynamic Bootstrapping + Decentralized Multi-Sig Committee",
         "total_nodes": len(nodes),
         "online_nodes": len([n for n in nodes if not n["quarantined"]]),
         "quarantined_nodes": len([n for n in nodes if n["quarantined"]]),
         "nodes": nodes,
-        "rbac_matrix": rbac_roles
+        "rbac_matrix": [{**role, "auth": "NOT_IMPLEMENTED (proposed role)", "enforced": False} for role in rbac_roles]
     }
 
 
-# ── Serve Dashboard (Prioritizes React frontend build, falls back to legacy) ──
+# ── Serve the current React dashboard only ──
+app.include_router(annotations_router)
+app.include_router(fhir_router)
+app.include_router(blockchain_router)
+
 FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
-DASHBOARD_DIR = os.path.join(os.path.dirname(__file__), "..", "dashboard")
 
 if os.path.exists(os.path.join(FRONTEND_DIST, "assets")):
     app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND_DIST, "assets")), name="assets")
-
-if os.path.exists(DASHBOARD_DIR):
-    app.mount("/static", StaticFiles(directory=DASHBOARD_DIR), name="static")
 
 @app.get("/", response_class=HTMLResponse)
 def serve_dashboard():
@@ -847,13 +896,13 @@ def serve_dashboard():
         with open(react_index, "r", encoding="utf-8") as f:
             return f.read()
 
-    # 2. Fallback to legacy dashboard
-    index_path = os.path.join(DASHBOARD_DIR, "index.html")
-    if os.path.exists(index_path):
-        with open(index_path, "r", encoding="utf-8") as f:
-            return f.read()
-    return "<h1>Self-Healing Federated Oncology Platform</h1><p>Dashboard file loading...</p>"
+    return HTMLResponse(
+        "<!doctype html><html lang='en'><meta charset='utf-8'><title>BlockMed dashboard build required</title>"
+        "<h1>BlockMed research dashboard build required</h1>"
+        "<p>Run <code>python start.py</code> from the project folder to build and launch the dashboard.</p>"
+        "<p>The research API is available. <a href='/docs'>Open API documentation</a>.</p></html>",
+        status_code=503)
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("src.server:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("src.server:app", host=os.environ.get("BLOCKMED_HOST", "127.0.0.1"), port=8000, reload=True)

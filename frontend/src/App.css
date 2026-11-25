@@ -711,3 +711,88 @@
   gap: 16px;
   border: 1px solid var(--border-light);
 }
+
+/* Research provenance, accessible forms, and annotation review. */
+.research-notice { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 14px 18px; border-radius: var(--radius-md); background: var(--google-blue-light); border: 1px solid #c4daf7; font-size: .85rem; line-height: 1.5; }
+.research-notice strong { color: var(--google-blue-text); }
+.research-notice span { flex: 1 1 500px; }
+.research-notice small { flex-basis: 100%; color: var(--text-secondary); }
+.helper-text { font-size: .82rem; color: var(--text-secondary); line-height: 1.6; margin: 0 0 14px; }
+.form-field { display: flex; flex-direction: column; gap: 7px; margin: 0 0 16px; font-size: .82rem; font-weight: 600; color: var(--text-primary); }
+.form-field input, .form-field select, .form-field textarea { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; font: inherit; font-weight: 400; background: var(--bg-surface); color: var(--text-primary); min-width: 0; width: 100%; box-sizing: border-box; }
+.form-field textarea { resize: vertical; }
+.form-field input[type=file] { max-width: 100%; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 0 18px; }
+.annotation-form { padding: 20px; margin: 18px 0; border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--bg-page); }
+.annotation-form h3 { margin: 0 0 10px; }
+.annotation-form fieldset { border: 0; padding: 0; min-width: 0; }
+.form-error { color: var(--google-red-text); padding: 12px; border: 1px solid #edb6b2; background: var(--google-red-light); border-radius: 8px; font-size: .85rem; }
+.save-notice { padding: 12px; background: var(--google-green-light); color: var(--google-green-text); border-radius: 8px; }
+.table-scroll { width: 100%; overflow-x: auto; }
+.google-table td { overflow-wrap: anywhere; }
+.pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 16px; font-size: .8rem; }
+.main-dashboard-grid.single-panel { grid-template-columns: 1fr; }
+.main-dashboard-grid:empty { display: none; }
+.input-summary { font-size: .83rem; line-height: 1.6; background: var(--bg-page); border: 1px solid var(--border-light); padding: 12px; border-radius: 8px; margin: 0 0 14px; }
+.file-picker { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 0 16px; font-size: .82rem; }
+.file-picker input { width: 100%; }
+.upload-preview { display: block; max-height: 180px; max-width: 100%; object-fit: contain; border-radius: 8px; }
+.result-metadata { display: grid; gap: 8px; margin: 14px 0; font-size: .78rem; }
+.result-metadata div { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-metadata dt { font-weight: 700; }
+.result-metadata dd { margin: 0; overflow-wrap: anywhere; }
+.metadata-json { overflow-x: auto; font-size: .75rem; padding: 12px; background: var(--bg-page); }
+.prediction-card h3 { margin: 8px 0; }
+.prediction-card details { margin: 12px 0; font-size: .82rem; }
+summary { cursor: pointer; }
+.empty-state { padding: 18px; color: var(--text-secondary); font-size: .84rem; background: var(--bg-page); border-radius: 8px; margin: 12px 0; }
+:is(button, input, select, textarea, summary, a):focus-visible { outline: 3px solid var(--google-blue); outline-offset: 3px; }
+.status-callout > span { flex: 1; }
+.metric-value { overflow-wrap: anywhere; }
+.modal-content .section-header { padding: 0 0 16px; gap: 12px; }
+.modal-content h2 { font-size: 1.15rem; }
+@media (max-width: 650px) {
+  .app-container { padding: 12px 10px 30px; gap: 14px; }
+  .app-header, .panel-body, .modal-content { padding: 16px; }
+  .brand-headings h1 { flex-wrap: wrap; font-size: 1rem; }
+  .brand-wrapper { align-items: flex-start; }
+  .brand-logo-icon { flex: 0 0 40px; }
+  .search-filter-bar { max-width: none; flex-basis: 100%; }
+  .section-header { flex-wrap: wrap; gap: 12px; padding: 14px; }
+  .section-header > div { flex-wrap: wrap; }
+  .metrics-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .metric-card { padding: 12px; }
+  .metric-value { font-size: 1.25rem; }
+  .metric-label { font-size: .7rem; }
+  .metric-sub { font-size: .7rem; flex-wrap: wrap; }
+  .metric-icon-box { display: none; }
+  .sim-actions, .sim-actions > div, .attack-select { max-width: 100%; }
+  .sim-actions > div { flex-wrap: wrap; }
+  .attack-select { white-space: normal; }
+  .modal-overlay { padding: 10px; }
+  .status-callout { flex-wrap: wrap; }
+  .annotation-form { padding: 14px; }
+  .hospitals-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Local authentication and account access. */
+.auth-page { min-height: 100vh; display: grid; place-items: center; padding: 30px 16px; }
+.auth-card { width: 100%; max-width: 480px; padding: 32px; border: 1px solid var(--border-light); border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: var(--shadow-2); }
+.auth-brand { display: flex; gap: 12px; align-items: center; color: var(--google-blue); font-size: 1.3rem; font-weight: 700; margin-bottom: 28px; }
+.auth-brand small { display: block; margin-top: 2px; font-size: .76rem; font-weight: 400; color: var(--text-secondary); }
+.auth-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.auth-heading h1 { font-size: 1.2rem; }
+.auth-card fieldset { border: 0; min-width: 0; padding: 0; }
+.auth-card .form-field { margin-bottom: 12px; }
+.auth-submit { width: 100%; justify-content: center; margin-top: 10px; }
+.field-hint { color: var(--text-secondary); font-size: .74rem; line-height: 1.5; margin: -4px 0 16px; }
+.auth-footnote { border-top: 1px solid var(--border-light); margin-top: 24px; padding-top: 16px; color: var(--text-secondary); font-size: .76rem; line-height: 1.6; }
+.session-badge { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .78rem; color: var(--text-secondary); padding: 6px 10px; border: 1px solid var(--border-light); border-radius: 12px; }
+.session-badge strong { color: var(--text-primary); }
+.session-badge span { text-transform: capitalize; }
+.session-badge small { flex-basis: 100%; color: var(--google-amber-text); }
+.permission-note { padding: 10px 12px; background: var(--bg-surface-variant); border: 1px solid var(--border-light); border-radius: 8px; color: var(--text-secondary); font-size: .8rem; line-height: 1.5; margin: 0 0 16px; }
+@media (max-width: 650px) { .auth-card { padding: 24px 20px; } }

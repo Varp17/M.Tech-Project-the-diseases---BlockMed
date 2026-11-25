@@ -59,15 +59,15 @@ def run_all_benchmarks():
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5), dpi=300)
 
     # 1. Accuracy Trajectory
-    ax1.plot(rounds, [a * 100 for a in res_fedavg["accuracy"]], 'r--o', label='Standard FedAvg (Collapsed)', linewidth=2)
+    ax1.plot(rounds, [a * 100 for a in res_fedavg["accuracy"]], 'r--o', label='Standard FedAvg', linewidth=2)
     ax1.plot(rounds, [a * 100 for a in res_fltrust["accuracy"]], 'orange', marker='^', linestyle='--', label='FLTrust (No Rollback)', linewidth=2)
     ax1.plot(rounds, [a * 100 for a in res_proposed["accuracy"]], 'g-s', label='Proposed (Self-Healing Rollback)', linewidth=2.5)
 
     ax1.axvline(x=attack_start, color='black', linestyle=':', alpha=0.7, label=f'Poisoning Attack Injected (R={attack_start})')
-    ax1.set_title("Global Diagnostic Accuracy vs. Poisoning Attack (30% Byzantine Nodes)", fontsize=11, fontweight='bold', pad=10)
+    ax1.set_title("Synthetic Monitoring Accuracy under Declared Poisoning (30% Byzantine Nodes)", fontsize=11, fontweight='bold', pad=10)
     ax1.set_xlabel("Federated Communication Round", fontsize=10)
-    ax1.set_ylabel("Diagnostic Accuracy (%)", fontsize=10)
-    ax1.set_ylim([40, 100])
+    ax1.set_ylabel("Synthetic Monitoring Accuracy (%)", fontsize=10)
+    ax1.set_ylim([0, 100])
     ax1.grid(True, linestyle='--', alpha=0.5)
     ax1.legend(loc='lower left', fontsize=9)
 
@@ -83,7 +83,7 @@ def run_all_benchmarks():
         )
 
     # 2. Cumulative Slashed Stake & Quarantine Recovery
-    ax2.plot(rounds, res_proposed["cumulative_slashed_stake"], 'b-d', label='Cumulative Slashed Malicious Stake ($ETH)', linewidth=2)
+    ax2.plot(rounds, res_proposed["cumulative_slashed_stake"], 'b-d', label='Simulated Penalties (No Oracle Attribution)', linewidth=2)
     ax2.plot(rounds, [f * 100 for f in res_proposed["f1_score"]], 'purple', linestyle='-.', marker='o', label='Proposed Model F1-Score (%)', linewidth=2)
     ax2.set_title("Economic Defense & Model Recovery Dynamics", fontsize=11, fontweight='bold', pad=10)
     ax2.set_xlabel("Federated Communication Round", fontsize=10)
@@ -103,9 +103,9 @@ def run_all_benchmarks():
     print("=" * 80)
     print(f"{'Framework / Baseline':<35} | {'Final Accuracy':<15} | {'Final F1':<10} | {'Status':<15}")
     print("-" * 80)
-    print(f"{'Standard FedAvg':<35} | {res_fedavg['accuracy'][-1]*100:.2f}%{'':<9} | {res_fedavg['f1_score'][-1]:.3f}{'':<5} | Poisoned")
-    print(f"{'FLTrust (Proactive Only)':<35} | {res_fltrust['accuracy'][-1]*100:.2f}%{'':<9} | {res_fltrust['f1_score'][-1]:.3f}{'':<5} | Degraded")
-    print(f"{'Proposed Gen-4 (Self-Healing)':<35} | {res_proposed['accuracy'][-1]*100:.2f}%{'':<9} | {res_proposed['f1_score'][-1]:.3f}{'':<5} | Fully Healed")
+    for name, result in [("Standard FedAvg", res_fedavg), ("FLTrust", res_fltrust), ("FLTrust + rollback", res_proposed)]:
+        print(f"{name:<35} | {result['accuracy'][-1]*100:.2f}% | {result['f1_score'][-1]:.3f} | {sum(result['rollbacks_executed'])} rollbacks")
+    print("Synthetic experiment only; no diagnostic validity or attack success guarantee is established.")
     print("=" * 80)
 
 if __name__ == "__main__":

@@ -56,7 +56,8 @@ def test_api_predict_valid(client):
     data = res.json()
     assert "prediction" in data
     assert "grad_cam_heatmap_b64" in data
-    assert data["grad_cam_heatmap_b64"].startswith("data:image/png;base64,")
+    assert data["grad_cam_heatmap_b64"] is None
+    assert data["clinical_use"] is False
     assert len(data["similar_historical_cases"]) >= 1
 
 def test_api_predict_invalid_dimensions(client):
@@ -106,10 +107,9 @@ def test_api_simulate_honest_and_attack_rollback(client):
     })
     assert res_attack.status_code == 200
     data_a = res_attack.json()
-    assert data_a["rollback_executed"] is True
-    assert data_a["latest_event"]["type"] == "ROLLBACK"
-    assert data_a["cumulative_slashed_eth"] >= 120.0
-    assert len(data_a["quarantined_hospitals"]) >= 3
+    assert 0 <= data_a["candidate_validation_accuracy"] <= 1
+    assert len(data_a["trust_scores"]) == 10
+    assert data_a["latest_event"]["type"] == ("ROLLBACK" if data_a["rollback_executed"] else "CERTIFIED")
 
 def test_api_unsupervised_clusters(client):
     res = client.get("/api/unsupervised/clusters")
@@ -156,7 +156,10 @@ def test_api_predict_uploaded_image(client):
     pred = res.json()
     assert "prediction" in pred
     assert "confidence_percent" in pred
-    assert pred["grad_cam_heatmap_b64"].startswith("data:image/png;base64,")
+    assert pred["grad_cam_heatmap_b64"] is None
+    assert pred["abstained"] is True
+    assert pred["confidence_percent"] is None
+    assert len(pred["image_metadata"]["sha256"]) == 64
     assert "image_metadata" in pred
     assert pred["image_metadata"]["exif_stripped"] is True
 
@@ -168,7 +171,9 @@ def test_api_crm_patients(client):
     for p in data["patients"]:
         assert "abha_id" in p
         assert "consent_artifact" in p
-        assert p["consent_artifact"]["status"] == "ACTIVE_GRANTED"
+        assert p["consent_artifact"]["status"] == "SIMULATED_ONLY"
+        assert p["synthetic"] is True
+        assert p["consent_artifact"]["standards_compliance"] == []
         assert len(p["timeline"]) >= 1
 
 def test_api_network_topology(client):
@@ -226,10 +231,12 @@ def test_api_classify_document_type(client):
     assert res_lab.status_code == 200
     data_lab = res_lab.json()["parsed_report"]
     assert data_lab["document_type"] == "TYPE_A_LAB_REPORT"
-    assert data_lab["critical_flags_detected"] is True
-    assert data_lab["extracted_biomarkers"]["platelet_count"]["status"] == "CRITICALLY LOW"
-    assert data_lab["extracted_biomarkers"]["crp_serum"]["status"] == "ELEVATED INFLAMMATION"
-    assert data_lab["inferred_disease"] == "sepsis"
+    assert data_lab["critical_flags_detected"] is None
+    assert data_lab["clinical_validated"] is False
+    assert data_lab["extracted_biomarkers"]["platelet_count"]["normalized_value"] == 42000
+    assert data_lab["extracted_biomarkers"]["crp_serum"]["normalized_value"] == 48.5
+    assert data_lab["extracted_biomarkers"]["platelet_count"]["status"] == "NOT_INTERPRETED"
+    assert data_lab["inferred_disease"] is None
 
 
 

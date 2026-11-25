@@ -1,0 +1,3 @@
+build/
+deployments/local*.json
+chain-data/
