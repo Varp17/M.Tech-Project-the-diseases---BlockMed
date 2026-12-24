@@ -1,0 +1,40 @@
+{
+  "results": [
+    {
+      "scenario": "benign_non_iid",
+      "rounds": 15,
+      "attack_rounds": 0,
+      "false_rollbacks": 0,
+      "false_rollback_rate": 0.0,
+      "attack_rollbacks": 0,
+      "rollback_success_rate": null,
+      "mean_f1_retained": 0.8409,
+      "mean_validation_overhead_ms": 0.0072,
+      "mean_recovery_latency_ms": null
+    },
+    {
+      "scenario": "sign_flip_attack",
+      "rounds": 12,
+      "attack_rounds": 2,
+      "false_rollbacks": 0,
+      "false_rollback_rate": 0.0,
+      "attack_rollbacks": 2,
+      "rollback_success_rate": 1.0,
+      "mean_f1_retained": 0.8416,
+      "mean_validation_overhead_ms": 0.0023,
+      "mean_recovery_latency_ms": 0.0143
+    },
+    {
+      "scenario": "gaussian_noise_attack",
+      "rounds": 12,
+      "attack_rounds": 2,
+      "false_rollbacks": 0,
+      "false_rollback_rate": 0.0,
+      "attack_rollbacks": 2,
+      "rollback_success_rate": 1.0,
+      "mean_f1_retained": 0.8416,
+      "mean_validation_overhead_ms": 0.0019,
+      "mean_recovery_latency_ms": 0.0152
+    }
+  ]
+}

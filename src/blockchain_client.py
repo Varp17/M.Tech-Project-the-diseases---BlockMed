@@ -121,7 +121,8 @@ class BlockchainRegistryClient:
         base = {"configured": bool(self.rpc_url or self.manifest_path), "connected": False,
                 "network_type": "local_development", "real_funds": False,
                 "clinical_use_validated": False, "hospital_identity_verified": False,
-                "signing_enabled": False}
+                "signing_enabled": False,
+                "local_audit_mirror": os.getenv("BLOCKMED_LOCAL_MIRROR") == "1"}
         if not base["configured"]:
             return {**base, "reason": "Local blockchain adapter is not configured"}
         try:

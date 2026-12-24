@@ -8,6 +8,8 @@ require an explicit host setting for access from another machine.
 import argparse
 import json
 import os
+import queue
+import threading
 from pathlib import Path
 import shutil
 import signal
@@ -40,7 +42,48 @@ def prepare_frontend():
     if not (frontend / "node_modules" / "vite").is_dir():
         subprocess.run([npm, "ci"], cwd=frontend, check=True)
     # Rebuild every start: a stale dist folder otherwise silently serves old UI.
-    subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js executable not found")
+    subprocess.run([node, "node_modules/vite/bin/vite.js", "build"], cwd=frontend, check=True)
+
+
+def prepare_research_stack(env, python_bin):
+    chain = ROOT_DIR / "blockchain"
+    manifest = chain / "deployments/local-stack.json"
+    rpc = "http://127.0.0.1:18545"
+    node = shutil.which("node")
+    if not (chain / "node_modules/ganache").is_dir():
+        subprocess.run([shutil.which("npm.cmd" if os.name == "nt" else "npm"),
+                        "ci", "--omit=optional", "--ignore-scripts"], cwd=chain, check=True)
+    env.update(BLOCKMED_BLOCKCHAIN_RPC_URL=rpc, BLOCKMED_BLOCKCHAIN_MANIFEST=str(manifest))
+    env["BLOCKMED_LOCAL_MIRROR"] = "1"
+    env.setdefault("BLOCKMED_IMAGE_MODEL_DIR", str(ROOT_DIR / "artifacts/pneumonia-public-v2"))
+    process = subprocess.Popen([node, "scripts/local-chain.mjs", "--port", "18545"],
+                               cwd=chain, stdout=subprocess.PIPE, text=True,
+                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+    try:
+        ready = queue.Queue()
+        threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
+        try:
+            message = ready.get(timeout=30)
+        except queue.Empty as error:
+            raise RuntimeError("Timed out waiting for the development EVM") from error
+        if "BlockMed development EVM" not in message:
+            raise RuntimeError("Local EVM failed to start. Check port 18545 and chain-data.")
+        if not manifest.exists():
+            subprocess.run([node, "scripts/deploy.mjs", "--rpc", rpc, "--output", str(manifest)],
+                           cwd=chain, check=True, timeout=90)
+        subprocess.run([python_bin, "-c",
+                        "from src.blockchain_client import BlockchainRegistryClient as B; "
+                        "from src.image_engine import ConfiguredResearchImageEngine as I; "
+                        "b=B.from_environment().status(); i=I.from_environment().status(); "
+                        "print(b,i); raise SystemExit(0 if b['connected'] and i['available'] else 1)"],
+                       cwd=ROOT_DIR, env=env, check=True, timeout=90)
+        return process
+    except BaseException:
+        stop_server(process)
+        raise
 
 
 def wait_for_server(process, host, port, timeout=30, startup_id=None):
@@ -91,6 +134,7 @@ def main():
     parser.add_argument("--host", default=os.environ.get("BLOCKMED_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--research-stack", action="store_true", help="Start persistent local EVM and verified research image model")
     parser.add_argument("--image-model", type=Path, help="Load an explicitly selected verified research image bundle")
     parser.add_argument("--check", action="store_true", help="Verify runtime and build dashboard, then exit")
     args = parser.parse_args()
@@ -108,22 +152,24 @@ def main():
         )
         prepare_frontend()
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
-        print(f"Startup preparation failed: {exc}\nInstall Python dependencies with:\n"
-              f'  "{python_bin}" -m pip install -r requirements.txt', file=sys.stderr)
+        print(f"Startup preparation failed: {exc}", file=sys.stderr)
         return 1
-    if args.check:
-        print("Runtime and dashboard build verified.")
-        return 0
     startup_id = uuid4().hex
     server_environment = {**os.environ, "BLOCKMED_STARTUP_ID": startup_id}
     if args.image_model:
         server_environment["BLOCKMED_IMAGE_MODEL_DIR"] = str(args.image_model.resolve())
-    process = subprocess.Popen(
-        [python_bin, "-m", "uvicorn", "src.server:app", "--host", args.host, "--port", str(args.port)],
-        cwd=ROOT_DIR, env=server_environment,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-    )
+    chain = process = None
     try:
+        if args.research_stack:
+            chain = prepare_research_stack(server_environment, python_bin)
+        if args.check:
+            print("Runtime and dashboard build verified.")
+            return 0
+        process = subprocess.Popen(
+            [python_bin, "-m", "uvicorn", "src.server:app", "--host", args.host, "--port", str(args.port)],
+            cwd=ROOT_DIR, env=server_environment,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        )
         url = wait_for_server(process, args.host, args.port, startup_id=startup_id)
         print(f"BlockMed research dashboard: {url}\nAPI documentation: {url}/docs", flush=True)
         if not args.no_browser:
@@ -131,11 +177,14 @@ def main():
         return process.wait()
     except KeyboardInterrupt:
         return 0
-    except RuntimeError as exc:
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     finally:
-        stop_server(process)
+        if process is not None:
+            stop_server(process)
+        if chain is not None:
+            stop_server(chain)
 
 
 if __name__ == "__main__":

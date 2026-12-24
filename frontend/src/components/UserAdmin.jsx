@@ -23,7 +23,9 @@ function AccountRow({ item, onSaved }) {
     } catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
-  return <tr><td>{item.username}{error && <p role="alert" className="form-error">{error}</p>}</td>
+  return <tr><td>{item.username}{item.full_name ? <div className="helper-text" style={{ margin: 0 }}>{item.full_name}</div> : null}{error && <p role="alert" className="form-error">{error}</p>}</td>
+    <td>{item.designation || '—'}</td>
+    <td>{item.hospital_id || '—'}</td>
     <td><select aria-label={`Role for ${item.username}`} value={role} onChange={event => setRole(event.target.value)} disabled={busy}>{roles.map(([value]) => <option key={value} value={value}>{value}</option>)}</select></td>
     <td><label><input type="checkbox" checked={active} onChange={event => setActive(event.target.checked)} disabled={busy} /> Active account</label></td>
     <td><button className="btn" onClick={save} disabled={busy || (role === item.role && active === Boolean(item.active))}>{busy ? 'Saving…' : 'Save account changes'}</button></td></tr>
@@ -38,6 +40,10 @@ export default function UserAdmin({ currentUser }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('viewer')
+  const [fullName, setFullName] = useState('')
+  const [designation, setDesignation] = useState('')
+  const [phone, setPhone] = useState('')
+  const [hospitalId, setHospitalId] = useState('')
   const [requests] = useState(createLatestRequest)
   const load = useCallback(async () => {
     setLoading(true)
@@ -58,11 +64,23 @@ export default function UserAdmin({ currentUser }) {
     setError(null)
     setNotice(null)
     try {
-      await requestJson('/api/auth/users', jsonPost({ username: username.trim().toLowerCase(), password, role }))
+      await requestJson('/api/auth/users', jsonPost({
+        username: username.trim().toLowerCase(),
+        password,
+        role,
+        full_name: fullName.trim() || undefined,
+        designation: designation.trim() || undefined,
+        phone: phone.trim() || undefined,
+        hospital_id: hospitalId.trim() || undefined,
+      }))
       setNotice(`Account ${username.trim().toLowerCase()} created with the ${role} role.`)
       setUsername('')
       setPassword('')
       setRole('viewer')
+      setFullName('')
+      setDesignation('')
+      setPhone('')
+      setHospitalId('')
       await load()
     } catch (failure) { setError(failure.message); setPassword('') }
     finally { setSaving(false) }
@@ -77,18 +95,22 @@ export default function UserAdmin({ currentUser }) {
         <h3>Create account</h3>
         <fieldset disabled={saving}>
           <div className="form-grid">
-            <label className="form-field">New username<input required minLength={3} maxLength={64} pattern="[a-z0-9][a-z0-9_.-]{2,63}" value={username} onChange={event => setUsername(event.target.value.toLowerCase())} autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
+            <label className="form-field">New username<input required minLength={3} maxLength={64} pattern="[a-z0-9][a-z0-9_.\-]{2,63}" value={username} onChange={event => setUsername(event.target.value.toLowerCase())} autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
             <label className="form-field">Initial password<input required type="password" minLength={15} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" /></label>
             <label className="form-field">Account role<select value={role} onChange={event => setRole(event.target.value)}>{roles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="form-field">Full name (optional)<input maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)} placeholder="e.g. Dr. Priya Kulkarni" /></label>
+            <label className="form-field">Designation (optional)<input maxLength={120} value={designation} onChange={event => setDesignation(event.target.value)} placeholder="e.g. Consultant Radiologist" /></label>
+            <label className="form-field">Contact phone (optional)<input type="tel" maxLength={40} value={phone} onChange={event => setPhone(event.target.value)} placeholder="e.g. +91 98765 43210" /></label>
+            <label className="form-field">Hospital ID (optional)<input maxLength={64} value={hospitalId} onChange={event => setHospitalId(event.target.value)} placeholder="e.g. site-a" /></label>
           </div>
         </fieldset>
         <p className="helper-text">Use a unique passphrase of 15–128 characters. The password is never included in account lists.</p>
         <button className="btn btn-primary" type="submit" disabled={saving}><UserPlus size={16} />{saving ? 'Creating…' : 'Create account'}</button>
       </form>
       <p className="helper-text">Saving a role or active-status change revokes that account’s sessions. The last active administrator is protected.</p>
-      <div className="table-scroll"><table className="google-table"><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>
+      <div className="table-scroll"><table className="google-table"><thead><tr><th>Username</th><th>Designation</th><th>Hospital</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>
         {items.map(item => <AccountRow key={`${item.id}-${item.revision}`} item={item} onSaved={load} />)}
-        {!items.length && <tr><td colSpan={4}>{loading ? 'Loading accounts…' : 'No accounts loaded.'}</td></tr>}
+        {!items.length && <tr><td colSpan={6}>{loading ? 'Loading accounts…' : 'No accounts loaded.'}</td></tr>}
       </tbody></table></div>
     </div>
   </section>

@@ -1,0 +1,4 @@
+node_id,initial_pid,final_pid,final_state,port
+research-site-b,36912,9048,ONLINE,8102
+research-site-a,31120,31120,ONLINE,8101
+research-site-c,33884,33884,ONLINE,8103

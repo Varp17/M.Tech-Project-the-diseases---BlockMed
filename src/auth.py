@@ -147,6 +147,10 @@ class Credentials(BaseModel):
 
 class CreateUser(Credentials):
     role: str
+    full_name: str | None = Field(default=None, max_length=120)
+    designation: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    hospital_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("role")
     @classmethod
@@ -161,6 +165,10 @@ class UpdateUser(BaseModel):
     revision: int = Field(ge=1, strict=True)
     role: str | None = None
     active: bool | None = Field(default=None, strict=True)
+    full_name: str | None = Field(default=None, max_length=120)
+    designation: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    hospital_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("role")
     @classmethod
@@ -197,6 +205,11 @@ class AuthStore:
                     bucket TEXT PRIMARY KEY, started REAL NOT NULL, attempts INTEGER NOT NULL
                 );
             """)
+            existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(auth_users)").fetchall()}
+            for col_def in ("full_name TEXT", "designation TEXT", "phone TEXT", "hospital_id TEXT"):
+                col_name = col_def.split()[0]
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE auth_users ADD COLUMN {col_def}")
 
     @contextmanager
     def connect(self):
@@ -212,15 +225,41 @@ class AuthStore:
 
     @staticmethod
     def public_user(row):
-        return {key: row[key] for key in ("id", "username", "role", "active", "revision", "created_at")}
+        keys = set(row.keys())
+        return {
+            **{key: row[key] for key in ("id", "username", "role", "active", "revision", "created_at")},
+            "full_name": row["full_name"] if "full_name" in keys else None,
+            "designation": row["designation"] if "designation" in keys else None,
+            "phone": row["phone"] if "phone" in keys else None,
+            "hospital_id": row["hospital_id"] if "hospital_id" in keys else None,
+        }
 
     def needs_setup(self):
         with self.connect() as conn:
             return conn.execute("SELECT COUNT(*) FROM auth_users").fetchone()[0] == 0
 
-    def create_user(self, username, password, role, *, first_admin=False):
+    def create_user(
+        self,
+        username,
+        password,
+        role,
+        *,
+        first_admin=False,
+        full_name=None,
+        designation=None,
+        phone=None,
+        hospital_id=None,
+    ):
         # Validate direct library callers as strictly as HTTP bodies.
-        request = CreateUser(username=username, password=password, role=role)
+        request = CreateUser(
+            username=username,
+            password=password,
+            role=role,
+            full_name=(full_name or "").strip()[:120] or None,
+            designation=(designation or "").strip()[:120] or None,
+            phone=(phone or "").strip()[:40] or None,
+            hospital_id=(hospital_id or "").strip()[:64] or None,
+        )
         if first_admin and not self.needs_setup():
             raise HTTPException(409, "Initial setup has already been completed")
         encoded = password_hash(request.password)
@@ -232,8 +271,25 @@ class AuthStore:
                 raise ValueError("Initial account must be an administrator")
             user_id = str(uuid4())
             try:
-                conn.execute("INSERT INTO auth_users VALUES(?,?,?,?,?,?,?)",
-                             (user_id, request.username, encoded, request.role, 1, 1, time.time()))
+                conn.execute(
+                    """INSERT INTO auth_users (
+                        id, username, password_hash, role, active, revision, created_at,
+                        full_name, designation, phone, hospital_id
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        user_id,
+                        request.username,
+                        encoded,
+                        request.role,
+                        1,
+                        1,
+                        time.time(),
+                        request.full_name,
+                        request.designation,
+                        request.phone,
+                        request.hospital_id,
+                    ),
+                )
             except sqlite3.IntegrityError as exc:
                 raise HTTPException(409, "Username is already registered") from exc
             return self.public_user(conn.execute("SELECT * FROM auth_users WHERE id=?", (user_id,)).fetchone())
@@ -392,7 +448,11 @@ class AuthenticationMiddleware:
         try:
             check_request_origin(request)
             public = {"/api/health", "/api/auth/session", "/api/auth/setup", "/api/auth/login"}
-            if scope["path"] not in public:
+            is_machine_fed = scope["method"] == "POST" and (
+                scope["path"] == "/api/federation/nodes/register"
+                or bool(re.fullmatch(r"/api/federation/nodes/[A-Za-z0-9._-]+/heartbeat", scope["path"]))
+            )
+            if scope["path"] not in public and not is_machine_fed:
                 store = self.store or get_auth_store()
                 session = store.session(request.cookies.get(SESSION_COOKIE))
                 if session is None:
@@ -494,7 +554,15 @@ def create_auth_router(store=None, enabled=None):
     @router.post("/users", status_code=201)
     def create_user(body: CreateUser, request: Request):
         require_roles(request, "admin")
-        return db().create_user(body.username, body.password, body.role)
+        return db().create_user(
+            body.username,
+            body.password,
+            body.role,
+            full_name=body.full_name,
+            designation=body.designation,
+            phone=body.phone,
+            hospital_id=body.hospital_id,
+        )
 
     @router.patch("/users/{user_id}")
     def update_user(user_id: str, body: UpdateUser, request: Request):

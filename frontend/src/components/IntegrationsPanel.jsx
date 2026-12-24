@@ -70,6 +70,7 @@ export default function IntegrationsPanel({ session, prediction }) {
       </form>}
       {report && <details><summary>Selected report resource</summary><pre className="metadata-json">{JSON.stringify(report, null, 2)}</pre></details>}
       <h3>Local blockchain · development only</h3>
+      {chain?.local_audit_mirror && <p>Audit mirror enabled · local development accounts submit synthetic scores. Registry decisions do not control training.</p>}
       <p>{chain ? chain.connected ? `Verified local EVM · chain ${chain.chain_id} · round ${chain.current_round}` : chain.reason : 'Not checked'}</p>
       <p className="helper-text">No real funds or hospital identities are verified. Hash anchoring and asserted validator metrics cannot establish clinical model validity. The application has no signing keys.</p>
       <h3>Offline research export</h3>

@@ -1,0 +1,57 @@
+{
+  "experiment": "controlled_application_http_self_healing_benchmark",
+  "warmup_trials_excluded": 1,
+  "trials": 30,
+  "successful_recoveries": 30,
+  "failed_recoveries": 0,
+  "recovery_success_rate": 1.0,
+  "environment": {
+    "python": "3.14.5",
+    "torch": "2.14.1+cpu",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 12
+  },
+  "metrics_ms": {
+    "baseline_http_ms": {
+      "mean": 314.183,
+      "median": 192.048,
+      "std": 366.458,
+      "min": 21.844,
+      "max": 1368.453,
+      "p95": 1217.495
+    },
+    "candidate_activation_ms": {
+      "mean": 252.249,
+      "median": 142.601,
+      "std": 238.17,
+      "min": 73.961,
+      "max": 1023.067,
+      "p95": 773.706
+    },
+    "candidate_http_ms": {
+      "mean": 292.985,
+      "median": 111.386,
+      "std": 546.83,
+      "min": 11.665,
+      "max": 2382.427,
+      "p95": 1431.72
+    },
+    "recovery_http_ms": {
+      "mean": 211.61,
+      "median": 160.228,
+      "std": 158.045,
+      "min": 90.85,
+      "max": 795.528,
+      "p95": 558.07
+    },
+    "post_recovery_http_ms": {
+      "mean": 126.855,
+      "median": 63.897,
+      "std": 146.425,
+      "min": 15.968,
+      "max": 566.466,
+      "p95": 429.005
+    }
+  },
+  "generated_at": "2026-12-20T14:11:27.831313+00:00"
+}

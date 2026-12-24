@@ -32,6 +32,7 @@ export function roleCapabilities(session) {
     simulate: admin || researcher,
     administer: admin,
     annotate: admin || reviewer || researcher,
+    intake: admin || reviewer || researcher,
     review: admin || reviewer,
     export: admin
   }

@@ -35,9 +35,20 @@ from src.image_engine import ConfiguredResearchImageEngine
 from src.request_limits import RequestBodyLimitMiddleware
 from src.checkpoint import CheckpointManager, atomic_json_write
 from src.annotations import router as annotations_router
+from src.image_intake import router as intake_router, get_image_intake_store
+from src.dataset_governance import router as governance_router, get_governance_store
+from src.image_training import router as training_router, get_training_manager
+from src.research_insights import router as research_insights_router
+from src.training_scheduler import router as scheduler_router, get_training_scheduler
+from src.model_evaluation import router as evaluation_router, get_model_evaluator
+from src.model_registry import router as registry_router
+from src.model_activation import router as activation_router, get_activation_manager
+from src.federation import router as federation_router, get_federation_registry
+from src.federation.health_monitor import get_federation_health_monitor
 from src.auth import AuthenticationMiddleware, auth_enabled, cors_origins, router as auth_router
 from src.fhir_client import router as fhir_router
-from src.blockchain_client import router as blockchain_router
+from src.blockchain_client import router as blockchain_router, blockchain_status
+from src.local_mirror import mirror_checkpoint
 from src.defenses import FLTrustAggregator
 from src.validator import DecentralizedValidatorCommittee
 from src.unsupervised import UnsupervisedPhenotypeEngine
@@ -97,9 +108,17 @@ class SimilarCasesRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(application):
+    await run_in_threadpool(get_training_scheduler().resume_if_enabled)
+    await run_in_threadpool(lambda: get_model_evaluator().attach_engine(research_image_engine))
+    await run_in_threadpool(
+        lambda: get_activation_manager().attach_engine(research_image_engine, restore_persisted=True)
+    )
+    await run_in_threadpool(get_federation_health_monitor().start)
     yield
+    await run_in_threadpool(get_federation_health_monitor().stop)
     if trainer_daemon:
         await run_in_threadpool(trainer_daemon.stop)
+    await run_in_threadpool(get_training_scheduler().stop)
 
 
 app = FastAPI(
@@ -195,6 +214,8 @@ server_root_model = NumPyOncologyClassifier(seed=42)
 checkpoint_mgr = open_checkpoint_store()
 copilot = ClinicalCopilotEngine(global_model)
 research_image_engine = ConfiguredResearchImageEngine.from_environment()
+get_model_evaluator().attach_engine(research_image_engine)
+get_activation_manager().attach_engine(research_image_engine, restore_persisted=True)
 fltrust = FLTrustAggregator()
 
 val_datasets = {i: dataset.get_hospital_validation_data(i) for i in range(6, 10)}
@@ -222,10 +243,10 @@ validator_committee.check_rollback_trigger(med_acc)
 
 
 # Forward declare trainer daemon (will bind execute_simulation_step below)
-trainer_daemon: ContinuousTrainingDaemon = None
+trainer_daemon: Optional[ContinuousTrainingDaemon] = None
 
 # Simulation state
-sim_state = {
+sim_state: Dict[str, Any] = {
     "current_round": genesis_cp.round_num + 1,
     "total_hospitals": 10,
     "active_hospitals": 10,
@@ -246,7 +267,9 @@ sim_state = {
 if restored_state:
     sim_state.update(restored_state)
     validator_committee.ema_acc = sim_state.pop("validator_ema", validator_committee.ema_acc)
-    validator_committee.metric_history = sim_state.pop("validator_metric_history", validator_committee.metric_history)
+    saved_hist = sim_state.pop("validator_metric_history", None)
+    if isinstance(saved_hist, list):
+        validator_committee.metric_history = saved_hist
 
 
 def persist_runtime():
@@ -263,15 +286,19 @@ activate_checkpoint_store(checkpoint_mgr)
 @app.get("/api/status")
 @synchronized
 def get_system_status() -> Dict[str, Any]:
+    registry = blockchain_status()
     evaluation = global_model.evaluate(eval_X, eval_Y)
     active_checkpoint = checkpoint_mgr.rollback_to_latest_verified()
+    if active_checkpoint is None:
+        raise HTTPException(status_code=503, detail="No verified checkpoint available")
     return {
         "model_state_hash": active_checkpoint.state_hash, "model_round": active_checkpoint.round_num,
         "status": "OPERATIONAL", "process_id": os.getpid(), "startup_id": os.environ.get("BLOCKMED_STARTUP_ID"),
         "mode": "research_simulation", "data_source": "synthetic",
-        "clinical_use_validated": False, "blockchain_connected": False,
-        "blockchain_connection_scope": "Synthetic rounds are not automatically anchored; check /api/blockchain/status for the optional local adapter",
-        "image_model": research_image_engine.status(), "bootstrap": sim_state.get("bootstrap"),
+        "clinical_use_validated": False, "blockchain_connected": registry["connected"],
+        "registry": registry,
+        "blockchain_connection_scope": "Local synthetic audit mirror" if os.getenv("BLOCKMED_LOCAL_MIRROR") == "1" else "Read only",
+        "image_model": research_image_engine.status(), "evaluation_engine": get_model_evaluator().status(), "model_activation": get_activation_manager().health(), "federation": get_federation_registry().status_summary(), "image_intake": get_governance_store().health_summary(), "image_training": get_training_manager().summary(), "scheduler": get_training_scheduler().status(), "bootstrap": sim_state.get("bootstrap"),
         "authentication_enabled": auth_enabled(), "checkpoint_persistence": "local_atomic_files",
         "evaluation_scope": "held_out_synthetic_test", "evaluation_samples": len(eval_Y),
         "evaluation": evaluation, "checkpoint_recovery_errors": len(checkpoint_mgr.recovery_errors),
@@ -456,6 +483,8 @@ def predict_biopsy(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     report = copilot.predict_biopsy_features(features, modality=request.modality, disease=request.disease)
     report["grad_cam_heatmap_b64"] = None
     active_checkpoint = checkpoint_mgr.rollback_to_latest_verified()
+    if active_checkpoint is None:
+        raise HTTPException(status_code=503, detail="No verified checkpoint available")
     report["model_state_hash"] = active_checkpoint.state_hash
     report["model_round"] = active_checkpoint.round_num
     report.setdefault("provenance", {}).update({"model_state_hash": active_checkpoint.state_hash,
@@ -476,7 +505,23 @@ async def predict_uploaded_image(file: UploadFile = File(...), modality: str = F
         except (UnidentifiedImageError, OSError, ValueError):
             raise HTTPException(status_code=400, detail="Could not decode the uploaded image")
         report.setdefault("image_metadata", {})["sha256"] = hashlib.sha256(content).hexdigest()
-        return research_image_engine.apply(content, report, modality=modality, disease=disease)
+        scored = research_image_engine.apply(content, report, modality=modality, disease=disease)
+        act_status = get_activation_manager().status(disease=disease or "pneumonia")
+        served_model_id = scored.get("provenance", {}).get("model_id")
+        registry_matches = bool(served_model_id and act_status.get("active_model_id") == served_model_id)
+        scored["intake_persisted"] = False
+        scored["training_eligible"] = False
+        scored["intake_scope"] = "inference_only"
+        scored.setdefault("provenance", {}).update({
+            "intake_persisted": False,
+            "training_eligible": False,
+            "intake_scope": "inference_only",
+            "registry_version_id": act_status.get("active_version_id") if registry_matches else None,
+            "activation_timestamp": act_status.get("activated_at") if registry_matches else None,
+            "registry_identity_matches_prediction": registry_matches,
+            "identity_consistent": act_status.get("identity_consistent"),
+        })
+        return scored
 
     return await run_in_threadpool(analyze)
 
@@ -586,6 +631,8 @@ def execute_simulation_step(payload: SimulationStepRequest = Body(default=Simula
             temp_c.weights = {k: v.copy() for k, v in global_model.weights.items()}
 
             delta, metrics = temp_c.train_epoch(X_h, Y_h, epochs=2, batch_size=32, return_metrics=True)
+            assert isinstance(delta, dict) and isinstance(metrics, dict)
+            assert isinstance(g0, dict)
 
             # Inject attack if active and node is in byzantine list
             if inject_attack and h_id in sim_state["byzantine_nodes"]:
@@ -613,6 +660,7 @@ def execute_simulation_step(payload: SimulationStepRequest = Body(default=Simula
         avg_grad_norm = round(total_grad_norm / max(1, active_hosp_count), 5)
 
         # 3. FLTrust trust bootstrapping
+        assert isinstance(g0, dict)
         aggregated_update, trust_scores = fltrust.aggregate(client_updates, g0)
 
         candidate_weights = {k: global_model.weights[k] + aggregated_update[k] for k in global_model.weights}
@@ -623,6 +671,7 @@ def execute_simulation_step(payload: SimulationStepRequest = Body(default=Simula
         should_rollback, reason = validator_committee.check_rollback_trigger(med_acc)
 
         event_record = {}
+        cp = None
         if should_rollback:
             # Revert to last certified checkpoint
             clean_cp = checkpoint_mgr.rollback_to_latest_verified()
@@ -692,6 +741,13 @@ def execute_simulation_step(payload: SimulationStepRequest = Body(default=Simula
             "hospital_backprops": hospital_backprops
         }
         sim_state["backprop_telemetry"] = telemetry
+        if not should_rollback and cp is not None and os.getenv("BLOCKMED_LOCAL_MIRROR") == "1":
+            persist_runtime()
+            scores = [round(global_model.evaluate(x, y)["accuracy"] * 10000)
+                      for x, y in val_datasets.values()]
+            receipt = mirror_checkpoint(cp.state_hash, scores)
+            event_record["registry"] = receipt
+            event_record["text"] += " | Local EVM: " + receipt["status"]
         persist_runtime()
 
         return {
@@ -726,22 +782,30 @@ def start_continuous_learning_daemon(payload: Dict[str, Any] = Body(default={}))
         interval = DaemonStartRequest.model_validate(payload).interval_seconds
     except ValidationError as error:
         raise HTTPException(status_code=400, detail=f"Invalid interval configuration: {error}")
+    if trainer_daemon is None:
+        raise HTTPException(status_code=503, detail="Continuous training daemon is not initialized")
     return trainer_daemon.start(interval_seconds=interval)
 
 @app.post("/api/daemon/stop")
 def stop_continuous_learning_daemon() -> Dict[str, Any]:
     """Pauses the 24/7 background continuous learning loop."""
+    if trainer_daemon is None:
+        raise HTTPException(status_code=503, detail="Continuous training daemon is not initialized")
     return trainer_daemon.stop()
 
 @app.get("/api/daemon/status")
 def get_continuous_daemon_status() -> Dict[str, Any]:
     """Returns telemetry of the autonomous 24/7 training daemon."""
+    if trainer_daemon is None:
+        return {"daemon_active": False}
     return trainer_daemon.get_status()
 
 @app.post("/api/reset")
 def reset_simulation() -> Dict[str, Any]:
     """Begin a fresh synthetic experiment, retaining earlier run files for audit."""
     global global_model, server_root_model, checkpoint_mgr, sim_state, validator_committee
+    if trainer_daemon is None:
+        raise HTTPException(status_code=503, detail="Continuous training daemon is not initialized")
     stopped = trainer_daemon.stop()
     if stopped["status"] == "STOPPING":
         raise HTTPException(status_code=409, detail="Training is finishing; reset again after it stops")
@@ -810,7 +874,7 @@ def export_audit_log() -> Dict[str, Any]:
     """Exports full cryptographic blockchain audit trail for clinical thesis defense."""
     return {
         "title": "Local Synthetic Experiment Audit",
-        "mode": "research_simulation", "blockchain_connected": False,
+        "mode": "research_simulation", "blockchain_connected": blockchain_status()["connected"],
         "timestamp": sim_state.get("current_round"),
         "total_rounds": sim_state["current_round"] - 1,
         "certified_checkpoints": checkpoint_mgr.verified_history,
@@ -859,27 +923,61 @@ def get_network_topology() -> Dict[str, Any]:
         })
     
     rbac_roles = [
-        {"role": "Chief Oncologist", "auth": "ABHA Clinician ID + MFA", "permissions": ["Full Histology EMR", "Global Federated Inference", "Clinical Override"]},
-        {"role": "Pathologist / Radiologist", "auth": "Hospital mTLS + JWT", "permissions": ["Assigned Biopsy Review", "Manual Photo Upload", "Feature Extraction"]},
-        {"role": "Resident / Student", "auth": "Academic SSO", "permissions": ["Anonymized Slide Study", "Study Notes Read-Only", "Benchmark Inference"]},
-        {"role": "Validator Committee Node", "auth": "Hardware Security Module (HSM)", "permissions": ["Autonomous State Rollback", "Stake Slashing", "Checkpoint Certification"]},
-        {"role": "Patient (Citizen)", "auth": "ABHA OTP / Face Auth", "permissions": ["Upload Personal Photo", "View Own AI Report", "Grant/Revoke Consent"]}
+        {"role": "Administrator (admin)", "auth": "Local session + CSRF + Designation (IMPLEMENTED)", "enforced": True, "permissions": ["Manage Accounts & Designations", "Approve Hospitals & Models", "Export Audit & Trigger Rollback"]},
+        {"role": "Reviewer / Radiologist (reviewer)", "auth": "Local session + CSRF + Designation (IMPLEMENTED)", "enforced": True, "permissions": ["Review Submitted Requests", "Assign Reference Labels", "No Self-Approval"]},
+        {"role": "Researcher (researcher)", "auth": "Local session + CSRF + Designation (IMPLEMENTED)", "enforced": True, "permissions": ["Run Research Inference", "Submit Images to Intake", "Draft Annotations & Simulation"]},
+        {"role": "Viewer / Student (viewer)", "auth": "Local session + Read-Only RBAC (IMPLEMENTED)", "enforced": True, "permissions": ["Read Workspace & Dashboards", "Inspect Evaluation Metrics", "No Write or Approval Actions"]},
+        {"role": "Federation Node (site-a / b / c)", "auth": "Windows DPAPI + X-Node-Token (IMPLEMENTED)", "enforced": True, "permissions": ["Authenticated Heartbeat", "Drift-Gated Checkpoint Recovery", "Hospital-Private DPAPI Vault"]},
+        {"role": "Patient (Citizen) / ABHA Portal", "auth": "PROPOSED (Phase 2+ — Not Implemented)", "enforced": False, "permissions": ["Upload Personal Photo", "View Own AI Report", "Grant/Revoke Consent"]},
     ]
     
     return {
         "consortium_name": "Indian National Cancer Federated Learning Grid",
-        "active_mesh_protocol": "In-process simulation", "synthetic": True, "authentication_enabled": auth_enabled(), "mtls_enabled": False,
-        "consensus_algorithm": "FLTrust Dynamic Bootstrapping + Decentralized Multi-Sig Committee",
+        "active_mesh_protocol": "In-process simulation + 3 local OS-process nodes", "synthetic": True, "authentication_enabled": auth_enabled(), "mtls_enabled": False,
+        "consensus_algorithm": "FLTrust Dynamic Bootstrapping + Drift-Aware Validation-Gated Recovery",
         "total_nodes": len(nodes),
         "online_nodes": len([n for n in nodes if not n["quarantined"]]),
         "quarantined_nodes": len([n for n in nodes if n["quarantined"]]),
         "nodes": nodes,
-        "rbac_matrix": [{**role, "auth": "NOT_IMPLEMENTED (proposed role)", "enforced": False} for role in rbac_roles]
+        "rbac_matrix": rbac_roles
     }
+
+
+# ── DermaMNIST 7-class skin lesion research engine ──
+from src.derma_engine import DermaResearchEngine
+
+derma_engine = DermaResearchEngine()
+
+
+@app.get("/api/derma-model/status")
+def get_derma_model_status():
+    return derma_engine.status()
+
+
+@app.post("/api/predict-derma")
+async def predict_derma_image(file: UploadFile = File(...)):
+    if not derma_engine.available:
+        raise HTTPException(status_code=503, detail=derma_engine.load_error or "DermaMNIST model unavailable.")
+    contents = await file.read()
+    if not contents or len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image must be non-empty and at most 10 MiB.")
+    try:
+        return derma_engine.predict_bytes(contents)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image or prediction error: {exc}")
 
 
 # ── Serve the current React dashboard only ──
 app.include_router(annotations_router)
+app.include_router(intake_router)
+app.include_router(governance_router)
+app.include_router(training_router)
+app.include_router(research_insights_router)
+app.include_router(scheduler_router)
+app.include_router(evaluation_router)
+app.include_router(registry_router)
+app.include_router(activation_router)
+app.include_router(federation_router)
 app.include_router(fhir_router)
 app.include_router(blockchain_router)
 

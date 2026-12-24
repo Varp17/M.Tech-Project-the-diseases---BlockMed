@@ -2,7 +2,14 @@
 
 **Project:** India's Community Clinical AI & Self-Healing Blockchain Federated Oncology Platform  
 **Location:** `v:\M.Tech Research and Development`  
-**Last Updated:** 2026-10-31  
+**Last Updated:** 2026-12-20  
+
+---
+
+## 0. Authoritative Shared Runtime Engine & Baseline Reconciliation (Phase 7.7)
+
+- **Context:** Independent verification found that `ModelEvaluator` constructed its own `ConfiguredResearchImageEngine.from_environment()`, causing evaluation and inference to diverge after model switches, and that fresh startup left `model_activation_state` unconfigured (`identity_consistent=False`).
+- **Decision:** Bind one shared `ConfiguredResearchImageEngine` across prediction, evaluation (`get_model_snapshot()` immutable per-eval ref), scheduler, registry, and activation. On fresh startup, `ModelActivationManager.restore_on_startup()` idempotently imports verified configured baselines into the registry using canonical `manifest["model_id"]` and activates them in `model_activation_state` (never overriding persisted `archived`, `rejected`, `integrity_failed`, or `unavailable` states).
 
 ---
 
@@ -106,3 +113,6 @@ Introduced `DocumentClassifierEngine` in `src/document_classifier.py` and expose
 
 ### Impact
 Protects the inference pipeline from modality mismatches and allows automated routing of incoming patient data to appropriate federated sub-models.
+
+## Federation credential protection
+Use current-user DPAPI for local Windows research. Store the hospital pair together and stage rotation until the replacement authenticates. Keep only verifier digests in the registry. Revocation takes precedence over resume. This decision assumes a shared Windows profile and loopback. Independent institutions require a separate trust and transport design. See docs/37_Protected_Federation_Credential_Lifecycle.md.

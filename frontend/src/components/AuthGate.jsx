@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BrainCircuit, LockKeyhole, LogIn, UserPlus } from 'lucide-react'
+import { BrainCircuit, Eye, EyeOff, LockKeyhole, LogIn, UserPlus } from 'lucide-react'
 import { createLatestRequest, jsonPost, onSessionExpired, requestJson, setClientSession } from '../api'
 
 export default function AuthGate({ children }) {
@@ -12,6 +12,8 @@ export default function AuthGate({ children }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmation, setShowConfirmation] = useState(false)
   const [requests] = useState(createLatestRequest)
 
   const applySession = useCallback(next => {
@@ -113,8 +115,22 @@ export default function AuthGate({ children }) {
           <fieldset disabled={submitting}>
             <label className="form-field">Username<input required minLength={3} maxLength={64} pattern="[a-z0-9][a-z0-9_.-]{2,63}" value={username} onChange={event => setUsername(event.target.value.toLowerCase())} autoComplete="username" autoCapitalize="none" spellCheck={false} /></label>
             <p className="field-hint">3–64 lowercase letters, digits, periods, underscores or hyphens.</p>
-            <label className="form-field">Password<input required type="password" minLength={setup ? 15 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} autoComplete={setup ? 'new-password' : 'current-password'} /></label>
-            {setup && <><p className="field-hint">Choose a passphrase of 15–128 characters.</p><label className="form-field">Confirm password<input required type="password" minLength={15} maxLength={128} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="new-password" /></label></>}
+            <label className="form-field">Password
+              <span style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input required type={showPassword ? 'text' : 'password'} minLength={setup ? 15 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} autoComplete={setup ? 'new-password' : 'current-password'} style={{ width: '100%', paddingRight: '2.5rem' }} />
+                <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} style={{ position: 'absolute', right: '0.5rem', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: '0.25rem' }}>
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
+            </label>
+            {setup && <><p className="field-hint">Choose a passphrase of 15–128 characters.</p><label className="form-field">Confirm password
+              <span style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input required type={showConfirmation ? 'text' : 'password'} minLength={15} maxLength={128} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="new-password" style={{ width: '100%', paddingRight: '2.5rem' }} />
+                <button type="button" onClick={() => setShowConfirmation(v => !v)} aria-label={showConfirmation ? 'Hide confirm password' : 'Show confirm password'} style={{ position: 'absolute', right: '0.5rem', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: '0.25rem' }}>
+                  {showConfirmation ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
+            </label></>}
           </fieldset>
           <button className="btn btn-primary auth-submit" type="submit" disabled={submitting}>{setup ? <UserPlus size={17} /> : <LogIn size={17} />}{submitting ? 'Please wait…' : setup ? 'Create administrator' : 'Sign in'}</button>
         </form>

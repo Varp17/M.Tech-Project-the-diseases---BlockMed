@@ -1,0 +1,56 @@
+{
+  "experiment": "controlled_local_self_healing_benchmark",
+  "trials": 30,
+  "successful_recoveries": 30,
+  "failed_recoveries": 0,
+  "recovery_success_rate": 1.0,
+  "environment": {
+    "python": "3.14.5",
+    "torch": "2.14.1+cpu",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 12
+  },
+  "metrics_ms": {
+    "baseline_inference_ms": {
+      "mean": 7.49,
+      "median": 7.438,
+      "std": 0.855,
+      "min": 5.736,
+      "max": 10.074,
+      "p95": 8.626
+    },
+    "candidate_activation_ms": {
+      "mean": 45.344,
+      "median": 38.849,
+      "std": 12.885,
+      "min": 31.761,
+      "max": 88.787,
+      "p95": 65.962
+    },
+    "candidate_inference_ms": {
+      "mean": 7.954,
+      "median": 7.554,
+      "std": 2.526,
+      "min": 3.833,
+      "max": 18.742,
+      "p95": 10.915
+    },
+    "recovery_ms": {
+      "mean": 62.534,
+      "median": 56.506,
+      "std": 24.197,
+      "min": 48.198,
+      "max": 171.229,
+      "p95": 97.843
+    },
+    "post_recovery_inference_ms": {
+      "mean": 8.086,
+      "median": 7.763,
+      "std": 1.726,
+      "min": 6.541,
+      "max": 16.075,
+      "p95": 9.901
+    }
+  },
+  "generated_at": "2026-12-18T19:49:39.340254+00:00"
+}

@@ -1,0 +1,92 @@
+{
+  "mode": "full",
+  "timestamp": "2026-12-20T14:22:43.264859+00:00",
+  "platform": "win32",
+  "python": "3.14.5",
+  "overall_passed": true,
+  "total_checks": 11,
+  "passed_checks": 11,
+  "failed_checks": 0,
+  "total_duration_s": 333.52,
+  "checks": [
+    {
+      "check": "node_and_npm_available",
+      "passed": true,
+      "detail": "node=C:\\Program Files\\nodejs\\node.EXE, npm=C:\\Program Files\\nodejs\\npm.cmd"
+    },
+    {
+      "check": "frontend_dist_present",
+      "passed": true,
+      "detail": "V:\\M.Tech Research and Development\\frontend\\dist\\index.html"
+    },
+    {
+      "check": "python_dependencies",
+      "passed": true,
+      "detail": "python=3.14.5, fastapi=0.143.1, torch=2.14.1+cpu"
+    },
+    {
+      "check": "baseline_model_integrity",
+      "passed": true,
+      "detail": "model_id=blockmed-image-v1-f5b5265eca0c4476ef83afc6c7fe3b9d41a551c4a46b3f2077cb6c3be4a1c220"
+    },
+    {
+      "check": "shared_engine_consistency_contract",
+      "passed": true,
+      "detail": "{\"same_inference_and_eval_engine\": true, \"runtime_evaluation_consistent\": true, \"identity_consistent\": true}"
+    },
+    {
+      "check": "backend_pytest",
+      "command": "V:\\M.Tech Research and Development\\.venv\\Scripts\\python.exe -m pytest -q",
+      "resolved_executable": "V:\\M.Tech Research and Development\\.venv\\Scripts\\python.exe",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 281.9,
+      "output_tail": "........................................................................ [ 39%]\n........................................................................ [ 79%]\n.....................................                                    [100%]\n181 passed in 276.56s (0:04:36)"
+    },
+    {
+      "check": "frontend_unit_tests",
+      "command": "node --test frontend/tests/*.test.js",
+      "resolved_executable": "C:\\Program Files\\nodejs\\node.EXE",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 0.4,
+      "output_tail": "se is compatible with its own modality and independent of preset filters (1.3965ms)\n\u2714 daemon model advancement hides synthetic results but preserves fixed image model reports (0.8074ms)\n\u2714 HTTP validation errors retain their useful message (43.6788ms)\n\u2714 requests time out and abort without retrying mutations (9.349ms)\n\u2714 authenticated mutations send in-memory CSRF and same-origin cookies (4.6538ms)\n\u2714 401 clears authentication once and cancels other active requests (0.6699ms)\n\u2714 an obsolete 401 cannot expire a newly signed-in session (0.4403ms)\n\u2714 bad public login and forbidden actions do not expire an active session (0.431ms)\n\u2714 role capabilities separate read, draft, review and administration (0.2198ms)\n\u2714 lost telemetry hides previous healthy readings (2.7813ms)\n\u2714 a connected chain does not imply a successful write (0.418ms)\n\u2714 training, inference and recovery have independent states (0.1861ms)\n\u2139 tests 17\n\u2139 suites 0\n\u2139 pass 17\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 250.4398"
+    },
+    {
+      "check": "blockchain_tests",
+      "command": "node --test blockchain/tests/*.test.mjs",
+      "resolved_executable": "C:\\Program Files\\nodejs\\node.EXE",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 20.29,
+      "output_tail": "This version of \u00b5WS is not compatible with your Node.js build:\n\nError: Cannot find module '../binaries/uws_win32_x64_147.node'\nRequire stack:\n- V:\\M.Tech Research and Development\\blockchain\\node_modules\\ganache\\node_modules\\@trufflesuite\\uws-js-unofficial\\src\\uws.js\n- V:\\M.Tech Research and Development\\blockchain\\node_modules\\ganache\\dist\\node\\core.js\n- V:\\M.Tech Research and Development\\blockchain\\scripts\\dependencies.mjs\nFalling back to a NodeJS implementation; performance may be degraded.\n\n\n\u2714 unique permissioned votes, existing rounds, bounded metrics and measured rollback (6875.9558ms)\n\u2714 committee changes and new candidates cannot bypass an open round; cancellation cannot certify (2099.831ms)\n\u2714 even-size median averages middle scores and invalid slashing is rejected (5858.0189ms)\n\u2714 actual deployed runtime, receipt and checkpoint readback produce a nonsecret manifest (2796.4674ms)\n\u2139 tests 4\n\u2139 suites 0\n\u2139 pass 4\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 20183.752"
+    },
+    {
+      "check": "frontend_lint",
+      "command": "npm run lint",
+      "resolved_executable": "C:\\Program Files\\nodejs\\npm.cmd",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 1.55,
+      "output_tail": "> frontend@0.0.0 lint\n> oxlint\n\nFound 0 warnings and 0 errors.\nFinished in 226ms on 29 files with 104 rules using 12 threads."
+    },
+    {
+      "check": "frontend_build",
+      "command": "npm run build",
+      "resolved_executable": "C:\\Program Files\\nodejs\\npm.cmd",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 3.4,
+      "output_tail": "> frontend@0.0.0 build\n> vite build\n\n\u001b[36mvite v8.4.4 \u001b[32mbuilding client environment for production...\u001b[36m\u001b[39m\ntransforming...\n\u2713 1956 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                   0.91 kB \u2502 gzip:   0.50 kB\ndist/assets/index-CD9tVGyg.css   19.49 kB \u2502 gzip:   4.39 kB\ndist/assets/index-D3F5hKj7.js   370.09 kB \u2502 gzip: 107.52 kB\n\n\u001b[32m\u2713 built in 1.14s\u001b[39m"
+    },
+    {
+      "check": "research_stack_check",
+      "command": "V:\\M.Tech Research and Development\\.venv\\Scripts\\python.exe start.py --research-stack --check",
+      "resolved_executable": "V:\\M.Tech Research and Development\\.venv\\Scripts\\python.exe",
+      "passed": true,
+      "exit_code": 0,
+      "duration_s": 17.22,
+      "output_tail": "rtions and do not prove model validity.'} {'configured': True, 'available': True, 'status': 'available', 'disease': 'pneumonia', 'model_id': 'blockmed-image-v1-f5b5265eca0c4476ef83afc6c7fe3b9d41a551c4a46b3f2077cb6c3be4a1c220', 'generation': 0, 'clinical_use': False, 'calibrated': False, 'purpose': 'research_only', 'reason': None, 'training_source': 'public_benchmark_deduplicated_splits', 'input_scope': 'Pediatric low-resolution public research benchmark only'}\nRuntime and dashboard build verified.\n\nThis version of \u00b5WS is not compatible with your Node.js build:\n\nError: Cannot find module '../binaries/uws_win32_x64_147.node'\nRequire stack:\n- V:\\M.Tech Research and Development\\blockchain\\node_modules\\ganache\\node_modules\\@trufflesuite\\uws-js-unofficial\\src\\uws.js\n- V:\\M.Tech Research and Development\\blockchain\\node_modules\\ganache\\dist\\node\\core.js\n- V:\\M.Tech Research and Development\\blockchain\\scripts\\dependencies.mjs\nFalling back to a NodeJS implementation; performance may be degraded."
+    }
+  ]
+}

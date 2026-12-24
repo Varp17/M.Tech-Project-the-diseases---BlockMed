@@ -11,6 +11,26 @@ disabled until a bundle is explicitly selected. Read-only FHIR and local EVM
 adapters are implemented. No real hospital connection, external blockchain,
 or clinical certification is claimed.
 
+## Integrated local research launch
+
+On Windows run `START_PLATFORM.bat --research-stack` or
+`.\.venv\Scripts\python.exe start.py --research-stack`. Append `--check`
+to build and verify the services, then stop. First launch installs the
+blockchain packages and deploys a registry if its manifest is absent.
+This mode selects the local pneumonia-public-v2 benchmark bundle unless
+overridden. It requires that bundle and the image runtime.
+
+The persistent development chain uses 127.0.0.1:18545, blockchain/chain-data
+and blockchain/deployments/local-stack.json. Keep the database and manifest
+together. Accounts are predictable. Never expose the RPC port or use real funds.
+Each accepted synthetic checkpoint is committed locally first. A separate
+Node process then submits its hash and four simulated validation scores.
+Inspect the expandable event receipt or /api/blockchain/status. Registry
+rounds continue across simulation resets. Contract decisions do not govern
+local promotion. An Unconfirmed event means the write may be incomplete.
+Check the registry for an open candidate before attempting more writes.
+Image scoring is separate from synthetic federated training.
+
 ## Run
 
 Use the existing virtual environment, or install `requirements.txt` into one.

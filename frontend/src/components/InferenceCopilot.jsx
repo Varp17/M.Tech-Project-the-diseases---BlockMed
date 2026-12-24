@@ -31,7 +31,7 @@ export default function InferenceCopilot({ inferenceMode, setInferenceMode, sele
           <button className="btn btn-primary" disabled={!canPredict || modelBusy || loadingPredict || !selectedSample} onClick={() => handlePredict(selectedSample)}><Activity size={16} />{modelBusy ? 'Model update in progress…' : loadingPredict ? 'Evaluating…' : 'Evaluate synthetic sample'}</button>
           {searchQuery && <p className="helper-text">Search filter: {searchQuery}</p>}
         </> : <>
-          <p className="helper-text">Image classification is available only when a compatible research model is configured. Otherwise inspection returns descriptive image statistics and abstains. These models are uncalibrated and cannot support clinical diagnosis. Image files are not retained by the annotation registry; use de-identified research data.</p>
+          <p className="helper-text">Image classification is available only when a compatible research model is configured. Otherwise inspection returns descriptive image statistics and abstains. These models are uncalibrated and cannot support clinical diagnosis. Inference-only uploads are never saved to intake storage or entered into training; use the Image intake tab to submit de-identified research images for review.</p>
           <label className="form-field">Image modality
             <select className="attack-select" value={uploadModality} onChange={event => setUploadModality(event.target.value)}>
               <option value="oncology">Histopathology</option><option value="pulmonary">Chest radiograph</option>

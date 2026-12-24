@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Activity, ShieldAlert, BrainCircuit, Sparkles, Network, BookOpen, AlertTriangle, ClipboardCheck } from 'lucide-react'
+import { Activity, ShieldAlert, BrainCircuit, Sparkles, Network, BookOpen, AlertTriangle, ClipboardCheck, UploadCloud, ShieldCheck, Cpu } from 'lucide-react'
 import './App.css'
 import { createLatestRequest, IMAGE_DISEASES, imageRequestContext, isStalePrediction, jsonPost, requestJson, roleCapabilities } from './api'
 import AuthGate from './components/AuthGate'
 import UserAdmin from './components/UserAdmin'
 import IntegrationsPanel from './components/IntegrationsPanel'
+import SystemHealth from './components/SystemHealth'
 import AccountSecurity from './components/AccountSecurity'
 import Navbar from './components/Navbar'
 import MetricsGrid from './components/MetricsGrid'
@@ -13,7 +14,17 @@ import LedgerStream from './components/LedgerStream'
 import InferenceCopilot from './components/InferenceCopilot'
 import FederatedControls from './components/FederatedControls'
 import PhenotypesView from './components/PhenotypesView'
+import ImageIntake from './components/ImageIntake'
+import DatasetManagement from './components/DatasetManagement'
+import TrainingCenter from './components/TrainingCenter'
+import EvaluationCenter from './components/EvaluationCenter'
+import ModelRegistry from './components/ModelRegistry'
+import ModelOperations from './components/ModelOperations'
+import FederationCenter from './components/FederationCenter'
+import UnifiedAnalyze from './components/UnifiedAnalyze'
 import AnnotationReview from './components/AnnotationReview'
+import RequestsQueue from './components/RequestsQueue'
+import AdminAnalytics from './components/AdminAnalytics'
 import { LiteratureModal, TopologyModal, CrmModal } from './components/Modals'
 
 export default function App() {
@@ -251,18 +262,77 @@ function ResearchWorkspace({ session, onLogout, onSessionChange }) {
         <span>Training data, centers, and penalties are simulated. Clinical use and image diagnosis are unvalidated. Annotations are saved locally for a future independently evaluated dataset.</span>
         <small>{lastUpdated ? `Telemetry updated ${lastUpdated.toLocaleTimeString()}${backendConnected === false ? ' · stale' : ''}` : 'Connecting to the research server…'}</small>
       </div>
-      <nav className="google-tab-nav" aria-label="Research sections">
-        {[
-          ['overview', Activity, 'Overview'], ['inference', BrainCircuit, 'Model exploration'],
-          ['annotations', ClipboardCheck, 'Annotation review'], ['federated', ShieldAlert, 'Training & attacks'],
-          ['unsupervised', Sparkles, 'Synthetic clusters']
-        ].map(([key, Icon, label]) => <button key={key} className={`google-tab-btn ${activeTab === key ? 'active' : ''}`} aria-pressed={activeTab === key} onClick={() => setActiveTab(key)}><Icon size={16} />{label}</button>)}
-        <button className="google-tab-btn" onClick={() => openModal('topology')}><Network size={16} />Architecture</button>
-        <button className="google-tab-btn" onClick={() => openModal('papers')}><BookOpen size={16} />References</button>
-        <button className={`google-tab-btn ${activeTab === 'integrations' ? 'active' : ''}`} aria-pressed={activeTab === 'integrations'} onClick={() => setActiveTab('integrations')}>Integrations</button>
-        {session.auth_enabled && <button className={`google-tab-btn ${activeTab === 'security' ? 'active' : ''}`} aria-pressed={activeTab === 'security'} onClick={() => setActiveTab('security')}>Account security</button>}
-        {capabilities.administer && session.auth_enabled && <button className={`google-tab-btn ${activeTab === 'accounts' ? 'active' : ''}`} aria-pressed={activeTab === 'accounts'} onClick={() => setActiveTab('accounts')}>Manage accounts</button>}
-      </nav>
+      <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <aside aria-label="Research sections" style={{ width: '240px', flexShrink: 0, background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '0.85rem', boxShadow: '0 1px 2px rgba(15,23,42,0.04)' }}>
+          {[
+            ['Workspace', [
+              ['overview', Activity, 'Overview'],
+              ['analytics', Activity, 'Trained Data & Charts'],
+              ['inference', BrainCircuit, 'Analyze image'],
+              ['intake', UploadCloud, 'Image intake'],
+            ]],
+            ['Datasets & Review', [
+              ['requests', ClipboardCheck, 'Requests & Approvals'],
+              ['governance', ShieldCheck, 'Dataset library'],
+              ['annotations', ClipboardCheck, 'Annotation review'],
+            ]],
+            ['Models & AI', [
+              ['training', Cpu, 'Training Center'],
+              ['evaluation', ClipboardCheck, 'Model Evaluation'],
+              ['registry', ClipboardCheck, 'Model Registry'],
+              ['operations', ShieldCheck, 'Model Operations'],
+            ]],
+            ['Federation & Lab', [
+              ['federation_nodes', Network, 'Federation Center'],
+              ['federated', ShieldAlert, 'Training & attacks'],
+              ['unsupervised', Sparkles, 'Synthetic clusters'],
+            ]],
+            ['System', [
+              ['health', Activity, 'System health'],
+              ['integrations', Network, 'Integrations'],
+              ...(session.auth_enabled ? [['security', ShieldCheck, 'Account security']] : []),
+              ...(capabilities.administer && session.auth_enabled ? [['accounts', ClipboardCheck, 'Manage accounts']] : []),
+            ]],
+          ].map(([group, items]) => (
+            <div key={group} style={{ marginBottom: '0.85rem' }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748b', padding: '0 0.5rem 0.35rem' }}>{group}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {items.map(([key, Icon, label]) => (
+                  <button key={key} className={`google-tab-btn ${activeTab === key ? 'active' : ''}`} aria-pressed={activeTab === key} onClick={() => setActiveTab(key)} style={{ width: '100%', justifyContent: 'flex-start', padding: '0.5rem 0.65rem', borderRadius: '8px', textAlign: 'left' }}>
+                    <Icon size={15} /><span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.65rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <button className="google-tab-btn" onClick={() => openModal('topology')} style={{ width: '100%', justifyContent: 'flex-start', padding: '0.45rem 0.65rem', borderRadius: '8px' }}><Network size={15} />Architecture</button>
+            <button className="google-tab-btn" onClick={() => openModal('papers')} style={{ width: '100%', justifyContent: 'flex-start', padding: '0.45rem 0.65rem', borderRadius: '8px' }}><BookOpen size={15} />References</button>
+          </div>
+        </aside>
+        <main style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ marginBottom: '0.75rem', padding: '0.65rem 0.9rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '0.8rem', color: '#475569' }}>
+            {{
+              overview: 'Unified overview of the synthetic FL simulator and active research image model.',
+              analytics: 'Visual evaluation charts, model-wise accuracy tables, real DermaMNIST test samples, and live intake pipeline counts.',
+              inference: 'Upload a chest X-ray to run quality checks and generate a research-only prediction with Grad-CAM.',
+              intake: 'Submit and validate research images into the pending review queue before training.',
+              requests: 'View all submitted requests, filter by status or disease, and track pending vs. approved items.',
+              governance: 'Manage human approvals, explicit research-use authorizations, duplicate checks, and immutable dataset snapshots.',
+              annotations: 'Inspect submitted samples and assign or revise independent reference labels.',
+              training: 'Launch governed CPU training jobs, configure the automatic scheduler, and monitor live curves.',
+              evaluation: 'Compare candidate models against the active baseline using accuracy, precision, recall, F1, and AUROC.',
+              registry: 'Review version lineage, evaluation evidence, and approve or reject candidate models.',
+              operations: 'Inspect the currently active model version, activation history, and self-healing rollback status.',
+              federation_nodes: 'Manage independent local hospital nodes, live SVG topology, invitations, and DPAPI credential lifecycle.',
+              federated: 'Synthetic 10-hospital FL defense and Byzantine attack simulation lab (separate from real image models).',
+              unsupervised: 'Synthetic clustering exploration for research demonstration.',
+              health: 'Live telemetry for the backend API, local blockchain connection, monitoring worker, and active model.',
+              integrations: 'Local EVM blockchain status and FHIR export checks.',
+              security: 'Manage your password and active session.',
+              accounts: 'Create and manage local user accounts and role-based permissions.',
+            }[activeTab] || ''}
+          </div>
       {backendConnected === false && <div className="status-callout callout-rollback" role="status"><AlertTriangle size={20} /><span>Server unavailable. Previously loaded telemetry may be stale.</span><button className="btn" onClick={() => { refreshTelemetry(); loadCatalog() }}>Retry connection</button></div>}
       {errorMsg && <div className="status-callout callout-rollback" role="alert"><AlertTriangle size={20} /><span>{errorMsg}</span><button className="btn" aria-label="Dismiss error" onClick={() => setErrorMsg(null)}>Dismiss</button></div>}
       {(activeTab === 'overview' || activeTab === 'federated') && <>
@@ -278,23 +348,36 @@ function ResearchWorkspace({ session, onLogout, onSessionChange }) {
             searchQuery={searchQuery} setSearchQuery={setSearchQuery} attackActive={Boolean(status?.attack_mode && status.attack_mode !== 'None (Honest Epoch)')} />
           <LedgerStream events={status?.recent_events} latestHash={status?.latest_certified_hash} />
         </div>}
-        {(activeTab === 'overview' || activeTab === 'inference') && <InferenceCopilot inferenceMode={inferenceMode} setInferenceMode={changeMode}
+        {activeTab === 'overview' && <InferenceCopilot inferenceMode={inferenceMode} setInferenceMode={changeMode}
           selectedDiseaseFilter={selectedDiseaseFilter} setSelectedDiseaseFilter={changeDisease} setUploadModality={changeModality}
           uploadModality={uploadModality} uploadDisease={uploadDisease} setUploadDisease={changeUploadDisease} imageModel={status?.image_model} diseases={diseases} samples={samples} filteredSamples={filteredSamples}
           selectedSample={selectedSample} handlePredict={handlePredict} handleFileChange={handleFileChange}
           uploadPreview={uploadPreview} uploadedFile={uploadedFile} handlePredictImage={handlePredictImage}
           prediction={stalePrediction ? null : prediction} stalePrediction={stalePrediction} loadingPredict={loadingPredict} modelBusy={activeAction === 'step' || activeAction === 'reset'} canPredict={capabilities.predict} searchQuery={searchQuery} setSearchQuery={setSearchQuery} />}
       </div>
+      {activeTab === 'analytics' && <AdminAnalytics />}
+      {activeTab === 'inference' && <UnifiedAnalyze onSendToIntake={() => setActiveTab('intake')} />}
+      {activeTab === 'intake' && <ImageIntake diseases={diseases} session={session} capabilities={capabilities} onIntakeChanged={refreshTelemetry} />}
+      {activeTab === 'requests' && <RequestsQueue onNavigateTab={setActiveTab} />}
+      {activeTab === 'governance' && <DatasetManagement capabilities={capabilities} onDataChanged={refreshTelemetry} />}
+      {activeTab === 'training' && <TrainingCenter capabilities={capabilities} />}
+      {activeTab === 'evaluation' && <EvaluationCenter user={session?.user} />}
+      {activeTab === 'registry' && <ModelRegistry user={session?.user} />}
+      {activeTab === 'operations' && <ModelOperations user={session?.user} />}
+      {activeTab === 'federation_nodes' && <FederationCenter user={session?.user} />}
       {activeTab === 'annotations' && <AnnotationReview selectedSample={selectedSample} uploadedFile={uploadedFile} inferenceMode={inferenceMode} samples={samples}
         onSelectSample={sample => { invalidatePrediction(); setSelectedSample(sample) }} onFileChange={handleFileChange}
         onChangeMode={changeMode} diseases={diseases} uploadPreview={uploadPreview} session={session} capabilities={capabilities} />}
       {activeTab === 'accounts' && capabilities.administer && session.auth_enabled && <UserAdmin currentUser={session.user} />}
+      {activeTab === 'health' && <SystemHealth status={status} connected={backendConnected} updated={lastUpdated} refresh={refreshTelemetry} />}
       {activeTab === 'integrations' && <IntegrationsPanel session={session} prediction={stalePrediction ? null : prediction} />}
       {activeTab === 'security' && session.auth_enabled && <AccountSecurity onSessionChange={onSessionChange} />}
       {(activeTab === 'overview' || activeTab === 'unsupervised') && <PhenotypesView unsupervised={unsupervised} />}
       <LiteratureModal show={modal === 'papers'} onClose={closeModal} />
       <TopologyModal show={modal === 'topology'} onClose={closeModal} topologyData={modalData} error={modalError} onRetry={() => openModal('topology')} />
       <CrmModal show={modal === 'crm'} onClose={closeModal} crmData={modalData} error={modalError} onRetry={() => openModal('crm')} />
+        </main>
+      </div>
     </div>
   )
 }

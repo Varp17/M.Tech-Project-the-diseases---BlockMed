@@ -151,10 +151,12 @@ test('bad public login and forbidden actions do not expire an active session', a
 
 test('role capabilities separate read, draft, review and administration', () => {
   const session = role => ({ authenticated: true, user: { role } })
-  assert.deepEqual(roleCapabilities(session('viewer')), { predict: false, simulate: false, administer: false, annotate: false, review: false, export: false })
+  assert.deepEqual(roleCapabilities(session('viewer')), { predict: false, simulate: false, administer: false, annotate: false, intake: false, review: false, export: false })
   assert.equal(roleCapabilities(session('researcher')).simulate, true)
+  assert.equal(roleCapabilities(session('researcher')).intake, true)
   assert.equal(roleCapabilities(session('researcher')).review, false)
   assert.equal(roleCapabilities(session('reviewer')).review, true)
+  assert.equal(roleCapabilities(session('reviewer')).intake, true)
   assert.equal(roleCapabilities(session('reviewer')).simulate, false)
   assert.equal(roleCapabilities(session('admin')).administer, true)
   assert.equal(roleCapabilities({ authenticated: false, user: { role: 'admin' } }).administer, false)

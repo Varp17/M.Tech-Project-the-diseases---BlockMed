@@ -121,12 +121,13 @@ def write_image_bundle(directory, state_dict, *, disease, threshold, training_me
 
 
 class ResearchImageModel:
-    def __init__(self, model, manifest):
+    def __init__(self, model, manifest, *, bundle_dir=None):
         self._model = model
         self.manifest = manifest
         self.disease = manifest["disease"]
         self.model_id = manifest["model_id"]
         self.threshold = manifest["threshold"]
+        self.bundle_dir = Path(bundle_dir).resolve() if bundle_dir is not None else None
 
     @classmethod
     def load(cls, bundle_dir, *, allow_fixture=False):
@@ -162,14 +163,33 @@ class ResearchImageModel:
         split_counts = training.get("split_counts")
         if not isinstance(split_counts, dict) or set(split_counts) != {"train", "validation", "test"}:
             raise ValueError("Missing official split provenance")
-        for counts in split_counts.values():
+        governed_snapshot = (
+            not public_benchmark
+            and not manifest["fixture_only"]
+            and isinstance(training.get("snapshot_id"), str)
+            and bool(training["snapshot_id"].strip())
+        )
+        for split_name, counts in split_counts.items():
             required_counts = ("images", "source_cases", "positive", "negative") if public_benchmark else ("images", "patients", "positive", "negative")
             if (not isinstance(counts, dict) or any(isinstance(counts.get(key), bool)
                     or not isinstance(counts.get(key), int) for key in required_counts)
-                    or counts["positive"] < 1 or counts["negative"] < 1
-                    or counts["images"] != counts["positive"] + counts["negative"]
-                    or not 2 <= counts["source_cases" if public_benchmark else "patients"] <= counts["images"]):
+                    or counts["images"] != counts["positive"] + counts["negative"]):
                 raise ValueError("Invalid class/patient split provenance")
+            group_key = "source_cases" if public_benchmark else "patients"
+            if governed_snapshot:
+                if split_name == "train":
+                    if counts["positive"] < 1 or counts["negative"] < 1 or not 2 <= counts[group_key] <= counts["images"]:
+                        raise ValueError("Invalid class/patient split provenance")
+                elif split_name == "validation":
+                    if counts["images"] < 1 or not 1 <= counts[group_key] <= counts["images"]:
+                        raise ValueError("Invalid class/patient split provenance")
+                else:
+                    if counts["images"] < 0 or not 0 <= counts[group_key] <= counts["images"]:
+                        raise ValueError("Invalid class/patient split provenance")
+            else:
+                if (counts["positive"] < 1 or counts["negative"] < 1
+                        or not 2 <= counts[group_key] <= counts["images"]):
+                    raise ValueError("Invalid class/patient split provenance")
         if public_benchmark:
             if (manifest["disease"] != "pneumonia" or manifest["preprocessing"] != PUBLIC_PNEUMONIA_PREPROCESSING
                     or training.get("dataset") != "PneumoniaMNIST"
@@ -207,7 +227,7 @@ class ResearchImageModel:
         except RuntimeError as exc:
             raise ValueError("Model tensor schema mismatch") from exc
         model.eval()
-        return cls(model, manifest)
+        return cls(model, manifest, bundle_dir=directory)
 
     def predict(self, image_bytes: bytes) -> float:
         import torch

@@ -1,0 +1,13 @@
+{
+  "experiment": "phase_8_1_three_node_multiprocess_demo",
+  "coordinator_pid": 6104,
+  "distinct_node_pids": 3,
+  "node_startup_and_register_s": 2.726,
+  "node_b_offline_detected_s": 3.905,
+  "node_b_reconnect_s": 3.397,
+  "node_b_pid_before": 36912,
+  "node_b_pid_after": 9048,
+  "final_online_count": 3,
+  "final_total_registered": 3,
+  "generated_at": "2026-12-20T15:06:38.402033+00:00"
+}
